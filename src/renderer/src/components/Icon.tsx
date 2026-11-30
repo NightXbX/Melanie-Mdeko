@@ -20,6 +20,8 @@ const PATHS = {
   play: 'M8 5v14l11-7L8 5Z',
   chat: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 4V6Z',
   crop: 'M7 3v13a1 1 0 0 0 1 1h13M3 7h13a1 1 0 0 1 1 1v13',
+  arrowUp: 'M12 19V5M6 11l6-6 6 6',
+  frame: 'M4 4h16v16H4z',
   move: 'M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3'
 } as const
 

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { BrowserWindow, ipcMain } from 'electron'
 import { IPC } from '@shared/api'
-import { ASSISTANT_METHODS, type AssistantApi, type ChatMessageView, type ChatSummary, type RecordingView } from '@shared/assistant'
+import { ASSISTANT_METHODS, type AssistantApi, type ChatMark, type ChatMessageView, type ChatSummary, type RecordingView } from '@shared/assistant'
 import { cleanMarkdown } from '@shared/markdown'
 import { aiImages, fetchJson, requireOpenRouterKey } from '../ai'
 import imageInstructions from '../ai/instructions-v2.txt?raw'
@@ -15,12 +15,13 @@ import { bookData } from '../book/data'
 import { mediaUrl } from '../media-urls'
 import type { DataPaths } from '../paths'
 import { addRenders, getProject, updateProject } from '../projects'
-import instructions from './consignes-v1.txt?raw'
+import instructions from './consignes-v2.txt?raw'
 
 const DEFAULT_TITLE = 'Nouvelle discussion'
 const HISTORY = 40 // messages relus à chaque envoi
 const IMAGE_HISTORY = 4 // images les plus récentes montrées à l'assistant
 const IMAGE_WIDTH = 1536
+const EDIT_WIDTH = 2048 // image retouchée et sa copie annotée
 const TIMEOUT = 5 * 60 * 1000
 const CHAT_ESTIMATE_CENTS = 3
 
@@ -34,6 +35,10 @@ const TOOLS: ChatTool[] = [
         type: 'object',
         properties: {
           image_id: { type: 'integer', description: 'Numéro de l’image à retoucher (indiqué « image n° » dans la conversation).' },
+          marked_image_id: {
+            type: 'integer',
+            description: 'Copie de cette image avec les repères rouges de Mélanie (zone à modifier), si elle en a tracé. Facultatif.'
+          },
           instructions: { type: 'string', description: 'La retouche demandée, en anglais, précise.' },
           reference_image_ids: { type: 'array', items: { type: 'integer' }, description: 'Images de référence (produit à ajouter…), facultatif.' }
         },
@@ -56,6 +61,7 @@ interface MessageRow {
   role: 'user' | 'assistant'
   content: string
   images: string | null
+  marks: string | null
   recording_id: number | null
   recording_name: string | null
   transcript: string | null
@@ -94,24 +100,47 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
     (
       db
         .prepare(
-          `SELECT * FROM (SELECT m.id, m.role, m.content, m.images, m.recording_id, r.name AS recording_name, r.transcript, m.cost_cents, m.created_at
+          `SELECT * FROM (SELECT m.id, m.role, m.content, m.images, m.marks, m.recording_id, r.name AS recording_name, r.transcript, m.cost_cents, m.created_at
            FROM chat_messages m LEFT JOIN project_recordings r ON r.id = m.recording_id
            WHERE m.chat_id = ? ORDER BY m.id DESC LIMIT ?) ORDER BY id`
         )
         .all(chatId, limit) as unknown as MessageRow[]
     )
 
-  const view = (m: MessageRow): ChatMessageView => ({
-    id: m.id,
-    role: m.role,
-    content: m.content,
-    images: imageIds(m.images)
-      .map(imageUrl)
-      .filter((i) => i !== null),
-    recording: m.recording_id && m.recording_name ? { id: m.recording_id, name: m.recording_name } : null,
-    costCents: m.cost_cents,
-    createdAt: m.created_at
-  })
+  // Copies annotées d'un message : { copie: original }.
+  const marksOf = (json: string | null): Map<number, number> => {
+    try {
+      const v = JSON.parse(json ?? '{}') as Record<string, unknown>
+      return new Map(Object.entries(v).flatMap(([k, o]): [number, number][] => (typeof o === 'number' && Number(k) > 0 ? [[Number(k), o]] : [])))
+    } catch {
+      return new Map()
+    }
+  }
+  // Toutes les copies annotées d'une discussion.
+  const chatMarks = (chatId: number): Map<number, number> =>
+    new Map(
+      (db.prepare('SELECT marks FROM chat_messages WHERE chat_id = ? AND marks IS NOT NULL ORDER BY id').all(chatId) as { marks: string }[]).flatMap((r) => [
+        ...marksOf(r.marks)
+      ])
+    )
+
+  const view = (m: MessageRow): ChatMessageView => {
+    const marks = marksOf(m.marks)
+    return {
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      images: imageIds(m.images).flatMap((id) => {
+        const img = imageUrl(id)
+        if (!img) return []
+        const source = marks.has(id) ? imageUrl(marks.get(id)!) : null
+        return [source ? { ...img, source } : img]
+      }),
+      recording: m.recording_id && m.recording_name ? { id: m.recording_id, name: m.recording_name } : null,
+      costCents: m.cost_cents,
+      createdAt: m.created_at
+    }
+  }
 
   const getMemory = (projectId: number | null): string => {
     if (projectId === null) return getAiSettings(db).companyMemory
@@ -177,9 +206,14 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
     const recentImages = new Set(rows.flatMap((r) => imageIds(r.images)).slice(-IMAGE_HISTORY))
     return rows.map((r): ChatMessage => {
       const ids = imageIds(r.images)
+      const marks = marksOf(r.marks)
       let text = r.content
       if (r.recording_id) text = `[Vocal « ${r.recording_name} », transcription]\n${r.transcript ?? '(transcription vide)'}\n\n${text}`.trim()
-      if (ids.length) text += `\n${ids.map((id) => `[image n° ${id}${recentImages.has(id) ? '' : ', plus montrée'}]`).join(' ')}`
+      const label = (id: number) => {
+        const hidden = recentImages.has(id) ? '' : ', plus montrée'
+        return marks.has(id) ? `[image n° ${id} : image n° ${marks.get(id)} avec les repères rouges de Mélanie${hidden}]` : `[image n° ${id}${hidden}]`
+      }
+      if (ids.length) text += `\n${ids.map(label).join(' ')}`
       if (r.role === 'assistant') return { role: 'assistant', content: text }
       const content: ChatContent = [{ type: 'text', text }]
       for (const id of ids) if (recentImages.has(id)) content.push({ type: 'image_url', image_url: { url: dataUrl(id, IMAGE_WIDTH) } })
@@ -187,11 +221,15 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
     })
   }
 
-  const insertMessage = (chatId: number, m: { role: 'user' | 'assistant'; content: string; images?: number[]; recordingId?: number | null; model?: string; costCents?: number }) => {
+  const insertMessage = (
+    chatId: number,
+    m: { role: 'user' | 'assistant'; content: string; images?: number[]; marks?: Map<number, number>; recordingId?: number | null; model?: string; costCents?: number }
+  ) => {
+    const marks = m.marks?.size ? JSON.stringify(Object.fromEntries(m.marks)) : null
     const id = Number(
       db
-        .prepare('INSERT INTO chat_messages (chat_id, role, content, images, recording_id, model, cost_cents) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(chatId, m.role, m.content, m.images?.length ? JSON.stringify(m.images) : null, m.recordingId ?? null, m.model ?? null, m.costCents ?? 0)
+        .prepare('INSERT INTO chat_messages (chat_id, role, content, images, marks, recording_id, model, cost_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(chatId, m.role, m.content, m.images?.length ? JSON.stringify(m.images) : null, marks, m.recordingId ?? null, m.model ?? null, m.costCents ?? 0)
         .lastInsertRowid
     )
     db.prepare('UPDATE chats SET updated_at = ? WHERE id = ?').run(now(), chatId)
@@ -204,13 +242,45 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
     return c
   }
 
-  // Retouche demandée par l'assistant : les moteurs d'images des Réglages, en même temps.
-  const editImage = async (key: string, args: { image_id: number; instructions: string; reference_image_ids?: number[] }, signal: AbortSignal) => {
+  // Copie annotée (JPEG) : l'image avec les repères rouges de Mélanie par-dessus, enregistrée comme une photo.
+  const storeMarked = (mark: ChatMark): number => {
+    const url = dataUrl(mark.imageId, EDIT_WIDTH, mark.overlay)
+    return store(Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'), 'image/jpeg').id
+  }
+
+  // Retouche demandée par l'assistant : les moteurs d'images des Réglages, en même temps. Le moteur reçoit
+  // toujours l'image propre ; la copie aux repères rouges part en plus, pour montrer où agir.
+  // `marks` : copies annotées de la discussion ; `lastMarks` : celles du message qu'on vient d'envoyer,
+  // jointes d'office à leur original.
+  const editImage = async (
+    key: string,
+    args: { image_id: number; marked_image_id?: number; instructions: string; reference_image_ids?: number[] },
+    marks: Map<number, number>,
+    lastMarks: Map<number, number>,
+    signal: AbortSignal
+  ) => {
     const { models } = getAiSettings(db)
     checkCap(db, models.length * 10)
-    const images = [dataUrl(args.image_id, 2048), ...(args.reference_image_ids ?? []).map((id) => dataUrl(id, 1024))]
-    const description = ['Image 1 is the image to edit.', ...images.slice(1).map((_, i) => `Image ${i + 2} is a reference product.`)].join('\n')
-    const prompt = `${imageInstructions}\n${description}\nRequest:\n${args.instructions}`
+    let target = args.image_id
+    let marked = typeof args.marked_image_id === 'number' && marks.get(args.marked_image_id) === target ? args.marked_image_id : null
+    if (marks.has(target)) {
+      marked = target
+      target = marks.get(target)!
+    }
+    marked ??= [...lastMarks].find(([, original]) => original === target)?.[0] ?? null
+
+    const images = [dataUrl(target, EDIT_WIDTH)]
+    const lines = ['Image 1 is the image to edit.']
+    for (const id of args.reference_image_ids ?? []) {
+      if (id === target || id === marked) continue
+      images.push(dataUrl(id, 1024))
+      lines.push(`Image ${images.length} is a reference product${marks.has(id) ? ': the product to use is the one marked in red' : ''}.`)
+    }
+    if (marked !== null) {
+      images.push(dataUrl(marked, EDIT_WIDTH))
+      lines.push(`Image ${images.length} is a copy of image 1 with red marks drawn by the designer: they show where or what the request is about. Edit image 1, never image ${images.length}.`)
+    }
+    const prompt = `${imageInstructions}\n${lines.join('\n')}\nRequest:\n${args.instructions}`
     const provider = openRouterProvider(key, fetchJson)
     const results = await Promise.all(
       models.map(async (model) => {
@@ -246,7 +316,7 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
     restoreChat: async (id) => void db.prepare('UPDATE chats SET deleted_at = NULL WHERE id = ?').run(id),
     messages: async (chatId) => messageRows(chatId).map(view),
 
-    send: async (chatId, text, imageIdsIn) => {
+    send: async (chatId, text, imageIdsIn, marksIn = []) => {
       if (running) throw new Error('L’assistant répond déjà à une demande.')
       const chat = chatOf(chatId)
       const content = text.trim()
@@ -254,7 +324,16 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
       const key = requireOpenRouterKey(db)
       checkCap(db, CHAT_ESTIMATE_CENTS)
       const { chatModel } = getAiSettings(db)
-      const firstId = insertMessage(chatId, { role: 'user', content, images: imageIdsIn })
+      // Une image encadrée est remplacée, dans le message, par sa copie annotée (l'original reste lié).
+      const lastMarks = new Map<number, number>()
+      const shown = imageIdsIn.map((id) => {
+        const mark = marksIn.find((m) => m.imageId === id)
+        if (!mark) return id
+        const copy = storeMarked(mark)
+        lastMarks.set(copy, id)
+        return copy
+      })
+      const firstId = insertMessage(chatId, { role: 'user', content, images: shown, marks: lastMarks })
       if (chat.title === DEFAULT_TITLE && content) {
         const title = content.replace(/\s+/g, ' ').slice(0, 60)
         db.prepare('UPDATE chats SET title = ? WHERE id = ?').run(title.length === 60 ? `${title.replace(/\s\S*$/, '')}…` : title, chatId)
@@ -287,7 +366,7 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
                 notes.push(`Retenu : ${args.fact.trim()}`)
                 result = 'Enregistré.'
               } else if (call.function.name === 'edit_image') {
-                const results = await editImage(key, args as never, controller.signal)
+                const results = await editImage(key, args as never, chatMarks(chatId), lastMarks, controller.signal)
                 const ok = results.filter((r) => r.id !== null).map((r) => r.id as number)
                 produced.push(...ok)
                 const errors = results.filter((r) => r.error).map((r) => r.error)

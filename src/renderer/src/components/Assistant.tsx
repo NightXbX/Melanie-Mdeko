@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import type { ChatMessageView, ChatSummary, RecordingView } from '@shared/assistant'
-import { useApp } from '../app-context'
+import type { ChatImage, ChatMark, ChatMessageView, ChatSummary, RecordingView } from '@shared/assistant'
+import { useApp, useUndoHandler } from '../app-context'
 import { durationLabel, isAudio, prepareRecording } from '../lib/audio'
 import { uploadDrop } from '../lib/images'
 import { Icon } from './Icon'
+import { MarkupLayer, strokesToPng, type MarkupShape, type Stroke } from './project/MarkupLayer'
 import { markdownToHtml } from './RichText'
+
+const MARKS_WIDTH = 2048 // largeur du calque des repères rouges (celle de l'image envoyée au moteur)
 
 // Assistant : discussions avec l'IA. Dans un projet, elle connaît tout le projet (relu à chaque message) et
 // son mémo ; les vocaux importés y sont transcrits. Sans projet : discussions générales.
@@ -23,9 +26,28 @@ const IDEAS_GENERAL = [
   'Reformule ce texte pour qu’il soit plus professionnel :'
 ]
 
+// Image jointe au message en préparation, avec ses repères rouges éventuels.
+interface DraftImage {
+  id: number
+  url: string
+  strokes?: Stroke[]
+  ratio?: number // hauteur / largeur
+}
+
 interface Pending {
   text: string
-  images: { id: number; url: string }[]
+  images: DraftImage[]
+}
+
+// Discussions rangées comme dans ChatGPT : aujourd'hui, hier, la semaine, le mois, avant.
+function dayGroup(iso: string): string {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((day(new Date()) - day(new Date(iso))) / 86_400_000)
+  if (days <= 0) return 'Aujourd’hui'
+  if (days === 1) return 'Hier'
+  if (days < 7) return '7 derniers jours'
+  if (days < 30) return '30 derniers jours'
+  return 'Plus ancien'
 }
 
 export function Assistant({ projectId, onReportChanged }: { projectId: number | null; onReportChanged?: () => void }) {
@@ -90,12 +112,18 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
     const id = await ensureChat()
     const images = draft.images
     setDraft({ text: '', images: [] })
+    setMarking(null)
     setError(null)
     // Le message de Mélanie s'affiche tout de suite.
     setMessages((m) => [...m, { id: -1, role: 'user', content: text.trim(), images, recording: null, costCents: 0, createdAt: '' }])
-    setBusy('L’assistant écrit…')
+    const retouch = images.some((i) => i.strokes?.length)
+    setBusy(retouch ? 'Retouche en cours… environ une minute' : 'L’assistant écrit…')
     try {
-      await window.mdeko.assistant.send(id, text, images.map((i) => i.id))
+      const marks: ChatMark[] = []
+      for (const img of images) {
+        if (img.strokes?.length) marks.push({ imageId: img.id, overlay: await strokesToPng(img.strokes, MARKS_WIDTH, img.ratio ?? 9 / 16) })
+      }
+      await window.mdeko.assistant.send(id, text, images.map((i) => i.id), marks)
     } catch (e) {
       setError(cleanError(e))
       setDraft({ text, images })
@@ -179,9 +207,18 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
   const [viewed, setViewed] = useState<number | null>(null)
   const allImages = messages.flatMap((m) => m.images.map((img) => ({ ...img, fromAssistant: m.role === 'assistant' })))
 
-  const retouch = (img: { id: number; url: string }) => {
-    setDraft((d) => (d.images.some((i) => i.id === img.id) ? d : { ...d, images: [...d.images, img] }))
-    input.current?.focus()
+  // Image en cours d'annotation (identifiant d'une image jointe) : l'éditeur de retouche est ouvert.
+  const [marking, setMarking] = useState<number | null>(null)
+  const markedImage = draft.images.find((i) => i.id === marking) ?? null
+  const updateImage = (id: number, change: Partial<DraftImage>) =>
+    setDraft((d) => ({ ...d, images: d.images.map((i) => (i.id === id ? { ...i, ...change } : i)) }))
+
+  // « Retoucher » : comme dans ChatGPT, l'image s'ouvre en grand pour encadrer la zone à modifier.
+  // Une copie annotée est retouchée à partir de son original (sans les traits rouges).
+  const retouch = (img: ChatImage) => {
+    const target = img.source ?? img
+    setDraft((d) => (d.images.some((i) => i.id === target.id) ? d : { ...d, images: [...d.images, { id: target.id, url: target.url }] }))
+    setMarking(target.id)
   }
 
   const addAsRender = async (imageId: number) => {
@@ -212,31 +249,34 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
           Nouvelle discussion
         </button>
         <div className="assistant-chats">
-          {chats.map((c) => (
-            <div key={c.id} className={`assistant-chat${c.id === chatId ? ' is-selected' : ''}`}>
-              {renaming?.id === c.id ? (
-                <input
-                  className="assistant-rename"
-                  autoFocus
-                  value={renaming.title}
-                  onChange={(e) => setRenaming({ id: c.id, title: e.target.value })}
-                  onBlur={() => void finishRename()}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') void finishRename()
-                    if (e.key === 'Escape') setRenaming(null)
-                  }}
-                />
-              ) : (
-                <button type="button" className="assistant-chat-title" onClick={() => setChatId(c.id)} onDoubleClick={() => renameChat(c)}>
-                  {c.title}
+          {chats.map((c, i) => (
+            <div key={c.id} className="assistant-chat-row">
+              {(i === 0 || dayGroup(c.updatedAt) !== dayGroup(chats[i - 1].updatedAt)) && <h4 className="assistant-chat-group">{dayGroup(c.updatedAt)}</h4>}
+              <div className={`assistant-chat${c.id === chatId ? ' is-selected' : ''}`}>
+                {renaming?.id === c.id ? (
+                  <input
+                    className="assistant-rename"
+                    autoFocus
+                    value={renaming.title}
+                    onChange={(e) => setRenaming({ id: c.id, title: e.target.value })}
+                    onBlur={() => void finishRename()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void finishRename()
+                      if (e.key === 'Escape') setRenaming(null)
+                    }}
+                  />
+                ) : (
+                  <button type="button" className="assistant-chat-title" onClick={() => setChatId(c.id)} onDoubleClick={() => renameChat(c)}>
+                    {c.title}
+                  </button>
+                )}
+                <button type="button" className="assistant-icon" title="Renommer" onClick={() => renameChat(c)}>
+                  <Icon name="pencil" size={13} />
                 </button>
-              )}
-              <button type="button" className="assistant-icon" title="Renommer" onClick={() => renameChat(c)}>
-                <Icon name="pencil" size={13} />
-              </button>
-              <button type="button" className="assistant-icon" title="Supprimer" onClick={() => void deleteChat(c)}>
-                <Icon name="trash" size={13} />
-              </button>
+                <button type="button" className="assistant-icon" title="Supprimer" onClick={() => void deleteChat(c)}>
+                  <Icon name="trash" size={13} />
+                </button>
+              </div>
             </div>
           ))}
           {!chats.length && <p className="section-note">Aucune discussion pour l’instant.</p>}
@@ -364,55 +404,72 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
         </div>
 
         <div className="assistant-composer">
-          {draft.images.length > 0 && (
-            <div className="assistant-attachments">
-              {draft.images.map((img) => (
-                <span key={img.id} className="assistant-attachment">
-                  <img src={img.url} alt="" />
-                  <button type="button" title="Retirer" onClick={() => setDraft((d) => ({ ...d, images: d.images.filter((i) => i.id !== img.id) }))}>
-                    <Icon name="xmark" size={10} />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-          <div className="assistant-input">
-            <label className="assistant-icon" title="Joindre une image ou un vocal">
-              <Icon name="plus" />
-              <input
-                type="file"
-                multiple
-                accept={projectId === null ? 'image/*' : 'image/*,audio/*,.m4a'}
-                hidden
-                onChange={(e) => {
-                  void addFiles([...(e.target.files ?? [])])
-                  e.target.value = ''
+          <div className="assistant-box">
+            {draft.images.length > 0 && (
+              <div className="assistant-attachments">
+                {draft.images.map((img) => (
+                  <span key={img.id} className="assistant-attachment">
+                    <button type="button" className="assistant-attachment-image" title="Encadrer en rouge ce qu’il faut modifier" onClick={() => setMarking(img.id)}>
+                      <img src={img.url} alt="" />
+                      {(img.strokes?.length ?? 0) > 0 && <span className="ai-ref-marked" />}
+                    </button>
+                    <button
+                      type="button"
+                      className="assistant-attachment-remove"
+                      title="Retirer"
+                      onClick={() => setDraft((d) => ({ ...d, images: d.images.filter((i) => i.id !== img.id) }))}
+                    >
+                      <Icon name="xmark" size={10} />
+                    </button>
+                  </span>
+                ))}
+                <span className="assistant-attachments-note">Cliquez sur une image pour encadrer en rouge ce qu’il faut modifier.</span>
+              </div>
+            )}
+            <div className="assistant-input">
+              <label className="assistant-icon" title="Joindre une image ou un vocal">
+                <Icon name="plus" />
+                <input
+                  type="file"
+                  multiple
+                  accept={projectId === null ? 'image/*' : 'image/*,audio/*,.m4a'}
+                  hidden
+                  onChange={(e) => {
+                    void addFiles([...(e.target.files ?? [])])
+                    e.target.value = ''
+                  }}
+                />
+              </label>
+              <textarea
+                ref={input}
+                rows={Math.min(8, Math.max(2, draft.text.split('\n').length))}
+                value={draft.text}
+                placeholder={projectId === null ? 'Écrivez votre question…' : 'Demandez quelque chose sur ce projet…'}
+                onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))}
+                onPaste={(e) => {
+                  const files = [...e.clipboardData.files]
+                  if (files.length) {
+                    e.preventDefault()
+                    void addFiles(files)
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    void send()
+                  }
                 }}
               />
-            </label>
-            <textarea
-              ref={input}
-              rows={Math.min(8, Math.max(2, draft.text.split('\n').length))}
-              value={draft.text}
-              placeholder={projectId === null ? 'Écrivez votre question…' : 'Demandez quelque chose sur ce projet…'}
-              onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))}
-              onPaste={(e) => {
-                const files = [...e.clipboardData.files]
-                if (files.length) {
-                  e.preventDefault()
-                  void addFiles(files)
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  void send()
-                }
-              }}
-            />
-            <button type="button" className="button button-primary" disabled={!!busy || (!draft.text.trim() && !draft.images.length)} onClick={() => void send()}>
-              Envoyer
-            </button>
+              <button
+                type="button"
+                className="assistant-send"
+                title="Envoyer (Entrée)"
+                disabled={!!busy || (!draft.text.trim() && !draft.images.length)}
+                onClick={() => void send()}
+              >
+                <Icon name="arrowUp" size={18} />
+              </button>
+            </div>
           </div>
           <p className="section-note">Entrée pour envoyer, Maj + Entrée pour aller à la ligne.</p>
         </div>
@@ -433,6 +490,17 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
           onAddAsRender={projectId === null ? null : (id) => void addAsRender(id)}
         />
       )}
+      {markedImage && (
+        <RetouchEditor
+          image={markedImage}
+          text={draft.text}
+          busy={!!busy}
+          onText={(text) => setDraft((d) => ({ ...d, text }))}
+          onChange={(change) => updateImage(markedImage.id, change)}
+          onSend={() => void send()}
+          onClose={() => setMarking(null)}
+        />
+      )}
     </div>
   )
 }
@@ -447,11 +515,11 @@ function ImageViewer({
   onRetouch,
   onAddAsRender
 }: {
-  images: { id: number; url: string; fromAssistant: boolean }[]
+  images: (ChatImage & { fromAssistant: boolean })[]
   current: number
   onChange(id: number): void
   onClose(): void
-  onRetouch(img: { id: number; url: string }): void
+  onRetouch(img: ChatImage): void
   onAddAsRender: ((id: number) => void) | null
 }) {
   const index = images.findIndex((i) => i.id === current)
@@ -525,6 +593,121 @@ function ImageViewer({
         <button type="button" className="slideshow-quit" onClick={onClose}>
           Fermer
         </button>
+      </div>
+    </div>
+  )
+}
+
+// Retouche façon ChatGPT : l'image en grand, on encadre (ou entoure) en rouge ce qu'il faut modifier,
+// puis on écrit la demande en bas. Les traits restent sur l'image jointe tant que le message n'est pas parti.
+function RetouchEditor({
+  image,
+  text,
+  busy,
+  onText,
+  onChange,
+  onSend,
+  onClose
+}: {
+  image: DraftImage
+  text: string
+  busy: boolean
+  onText(text: string): void
+  onChange(change: Partial<DraftImage>): void
+  onSend(): void
+  onClose(): void
+}) {
+  const img = useRef<HTMLImageElement>(null)
+  const [shape, setShape] = useState<MarkupShape>('rect')
+  const strokes = image.strokes ?? []
+  const undo = () => onChange({ strokes: strokes.slice(0, -1) })
+
+  // ⌘Z retire le dernier cadre ou trait.
+  useUndoHandler(() => {
+    if (!strokes.length) return false
+    undo()
+    return true
+  })
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      onClose()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  })
+
+  const canSend = !busy && !!text.trim()
+
+  return (
+    <div className="retouch-editor">
+      <div className="retouch-bar">
+        <div className="retouch-tools">
+          <button type="button" className={shape === 'rect' ? 'is-active' : ''} onClick={() => setShape('rect')}>
+            <Icon name="frame" size={15} />
+            Encadrer
+          </button>
+          <button type="button" className={shape === 'free' ? 'is-active' : ''} onClick={() => setShape('free')}>
+            <Icon name="pencil" size={15} />
+            Entourer
+          </button>
+          <button type="button" disabled={!strokes.length} onClick={undo}>
+            <Icon name="undo" size={15} />
+            Annuler le dernier
+          </button>
+          <button type="button" disabled={!strokes.length} onClick={() => onChange({ strokes: [] })}>
+            Tout effacer
+          </button>
+        </div>
+        <button type="button" onClick={onClose}>
+          Fermer
+        </button>
+      </div>
+
+      <div className="retouch-stage">
+        <div className="retouch-picture">
+          <img
+            ref={img}
+            src={image.url}
+            alt=""
+            draggable={false}
+            onLoad={(e) => onChange({ ratio: e.currentTarget.naturalHeight / e.currentTarget.naturalWidth })}
+          />
+          <MarkupLayer image={img} strokes={strokes} active={!busy} shape={shape} onChange={(s) => onChange({ strokes: s })} />
+        </div>
+      </div>
+
+      <div className="retouch-prompt">
+        <p>
+          {strokes.length
+            ? 'Décrivez maintenant ce qu’il faut faire dans la zone en rouge.'
+            : shape === 'rect'
+              ? 'Tracez un cadre rouge autour de ce que vous voulez modifier, puis décrivez la modification.'
+              : 'Entourez en rouge ce que vous voulez modifier, puis décrivez la modification.'}
+        </p>
+        <div className="assistant-box">
+          <div className="assistant-input">
+            <textarea
+              autoFocus
+              rows={Math.min(5, Math.max(1, text.split('\n').length))}
+              value={text}
+              placeholder="Par exemple : remplace ce fauteuil par un fauteuil en velours vert"
+              onChange={(e) => onText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  if (canSend) onSend()
+                }
+              }}
+            />
+            <button type="button" className="assistant-send" title="Envoyer (Entrée)" disabled={!canSend} onClick={onSend}>
+              <Icon name="arrowUp" size={18} />
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   )

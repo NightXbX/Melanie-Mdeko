@@ -11,6 +11,14 @@ export interface ChatSummary {
 export interface ChatImage {
   id: number
   url: string
+  // Copie avec les repères rouges de Mélanie : l'image d'origine (celle qu'on retouche).
+  source?: { id: number; url: string }
+}
+
+// Repères rouges tracés sur une image jointe : calque PNG transparent, de la largeur voulue.
+export interface ChatMark {
+  imageId: number
+  overlay: Uint8Array
 }
 
 export interface ChatMessageView {
@@ -49,8 +57,8 @@ export interface AssistantApi {
   deleteChat(id: number): Promise<void>
   restoreChat(id: number): Promise<void>
   messages(chatId: number): Promise<ChatMessageView[]>
-  // Envoie un message (texte et images jointes) ; renvoie la réponse de l'assistant.
-  send(chatId: number, text: string, imageIds: number[]): Promise<ChatMessageView[]>
+  // Envoie un message (texte, images jointes et leurs repères rouges) ; renvoie la réponse de l'assistant.
+  send(chatId: number, text: string, imageIds: number[], marks?: ChatMark[]): Promise<ChatMessageView[]>
   cancel(): Promise<void>
   memory(projectId: number | null): Promise<string>
   saveMemory(projectId: number | null, text: string): Promise<void>

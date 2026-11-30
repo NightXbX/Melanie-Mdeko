@@ -3839,8 +3839,9 @@ img.pv {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 20px 24px;
+  gap: 22px;
+  /* Une colonne centrée de 760 px au plus, comme ChatGPT */
+  padding: 24px max(24px, calc((100% - 760px) / 2));
 }
 
 .assistant-empty {
@@ -4046,9 +4047,27 @@ img.pv {
   cursor: pointer;
 }
 
+/* Zone de saisie façon ChatGPT : une grande bulle arrondie centrée, bouton rond pour envoyer */
 .assistant-composer {
-  padding: 10px 24px 14px;
-  border-top: 1px solid var(--separator);
+  padding: 6px max(24px, calc((100% - 760px) / 2)) 12px;
+}
+
+.assistant-composer > .section-note {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: 11px;
+}
+
+.assistant-box {
+  padding: 8px;
+  border: 1px solid var(--separator);
+  border-radius: 24px;
+  background: var(--window-bg);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+}
+
+.assistant-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--separator));
 }
 
 .assistant-input {
@@ -4060,19 +4079,15 @@ img.pv {
 .assistant-input textarea {
   flex: 1;
   resize: none;
-  padding: 8px 12px;
-  border: 1px solid var(--separator);
-  border-radius: 10px;
-  background: var(--window-bg);
+  padding: 7px 4px;
+  border: 0;
+  outline: none;
+  background: transparent;
   font: inherit;
-  font-size: 14px;
+  font-size: 15px;
+  line-height: 1.4;
   color: var(--text);
   user-select: text;
-}
-
-.assistant-input textarea:focus {
-  outline: 3px solid var(--focus-ring);
-  border-color: var(--accent);
 }
 
 .assistant-input .assistant-icon {
@@ -4082,25 +4097,71 @@ img.pv {
   background: var(--control-bg);
 }
 
+.assistant-send {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--window-bg);
+  cursor: pointer;
+}
+
+.assistant-send:disabled {
+  background: var(--control-bg-hover);
+  color: var(--text-tertiary);
+  cursor: default;
+}
+
+.assistant-chat-group {
+  margin: 12px 8px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.assistant-chat-row:first-child .assistant-chat-group {
+  margin-top: 4px;
+}
+
 .assistant-attachments {
   display: flex;
-  gap: 8px;
-  margin-bottom: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 4px 10px;
+}
+
+.assistant-attachments-note {
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .assistant-attachment {
   position: relative;
 }
 
+.assistant-attachment-image {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
 .assistant-attachment img {
   width: 72px;
   height: 54px;
   object-fit: cover;
-  border-radius: 6px;
+  border-radius: 10px;
   display: block;
 }
 
-.assistant-attachment button {
+.assistant-attachment-remove {
   position: absolute;
   top: -6px;
   right: -6px;
@@ -4122,6 +4183,104 @@ img.pv {
   font-size: 14px;
   line-height: 1.55;
   user-select: text;
+}
+
+/* Retouche dans l'assistant : image en grand, outils en haut, demande en bas */
+.retouch-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: rgba(20, 20, 20, 0.96);
+  color: #fff;
+}
+
+.retouch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  padding-top: max(12px, calc(var(--titlebar-height) - 20px));
+}
+
+.retouch-tools {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.retouch-bar button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.retouch-bar button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.retouch-bar button.is-active {
+  background: #fff;
+  color: #1d1d1f;
+}
+
+.retouch-bar button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.retouch-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 24px;
+}
+
+.retouch-picture {
+  position: relative;
+  display: flex;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.retouch-picture img {
+  max-width: 100%;
+  max-height: calc(100vh - 250px);
+  object-fit: contain;
+  border-radius: 8px;
+  user-select: none;
+}
+
+.retouch-prompt {
+  width: min(760px, calc(100% - 48px));
+  margin: 0 auto;
+  padding: 14px 0 22px;
+}
+
+.retouch-prompt p {
+  margin: 0 0 8px;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.retouch-prompt .assistant-box {
+  border-color: transparent;
 }
 
 .project-body:has(> .assistant) {
