@@ -3,6 +3,7 @@ import type { ChatImage, ChatMark, ChatMessageView, ChatSummary, RecordingView }
 import { useApp, useUndoHandler } from '../app-context'
 import { durationLabel, isAudio, prepareRecording } from '../lib/audio'
 import { uploadDrop } from '../lib/images'
+import { DictationButton } from './DictationButton'
 import { Icon } from './Icon'
 import { MarkupLayer, strokesToPng, type MarkupShape, type Stroke } from './project/MarkupLayer'
 import { markdownToHtml } from './RichText'
@@ -18,12 +19,14 @@ const IDEAS_PROJECT = [
   'Rédige le compte-rendu de la réunion à partir du dernier vocal.',
   'Propose un texte « Vos envies » pour ce projet.',
   'Fais la liste de ce qu’il reste à choisir dans la shopping list.',
-  'Prépare un mail au client pour lui présenter le design book.'
+  'Prépare un mail au client pour lui présenter le design book.',
+  'Ajoute au calendrier un rendez-vous avec le client jeudi à 14 h.'
 ]
 const IDEAS_GENERAL = [
   'Aide-moi à rédiger un mail à un artisan pour demander un devis.',
   'Quelles questions poser lors d’un premier rendez-vous client ?',
-  'Reformule ce texte pour qu’il soit plus professionnel :'
+  'Reformule ce texte pour qu’il soit plus professionnel :',
+  'Qu’est-ce que j’ai de prévu cette semaine ?'
 ]
 
 // Image jointe au message en préparation, avec ses repères rouges éventuels.
@@ -460,6 +463,14 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
                   }
                 }}
               />
+              <DictationButton
+                disabled={!!busy}
+                onError={setError}
+                onText={(text) => {
+                  setDraft((d) => ({ ...d, text: d.text.trim() ? `${d.text.trimEnd()} ${text}` : text }))
+                  input.current?.focus()
+                }}
+              />
               <button
                 type="button"
                 className="assistant-send"
@@ -471,7 +482,7 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
               </button>
             </div>
           </div>
-          <p className="section-note">Entrée pour envoyer, Maj + Entrée pour aller à la ligne.</p>
+          <p className="section-note">Entrée pour envoyer, Maj + Entrée pour aller à la ligne. Le micro permet de dicter : parlez naturellement, le texte arrive propre, à relire avant d’envoyer.</p>
         </div>
       </section>
 

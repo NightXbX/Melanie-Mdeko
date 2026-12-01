@@ -6,6 +6,7 @@ import { KindWord } from './components/KindWord'
 import { SettingsSheet } from './components/SettingsSheet'
 import { Sidebar, type View } from './components/Sidebar'
 import { ArtisansView } from './views/ArtisansView'
+import { CalendarView } from './views/CalendarView'
 import { CheckView } from './views/CheckView'
 import { ProjectsView } from './views/ProjectsView'
 import { ShoppingListView } from './views/ShoppingListView'
@@ -19,6 +20,17 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [importing, setImporting] = useState<{ path?: string } | null>(null)
   const [openProject, setOpenProject] = useState<{ id: number } | null>(null)
+  const [openDay, setOpenDay] = useState<{ day: string; n: number } | null>(null)
+
+  // Clic sur la notification d'un rappel : le Calendrier, au jour du rendez-vous.
+  useEffect(
+    () =>
+      window.mdeko.onCalendarOpen((day) => {
+        setView('calendar')
+        setOpenDay((o) => ({ day, n: (o?.n ?? 0) + 1 }))
+      }),
+    []
+  )
 
   // Commandes des menus : Nouvel article (⌘N), Nouveau projet (⇧⌘N), Réglages (⌘,).
   useEffect(
@@ -51,6 +63,7 @@ export function App() {
           <KeepAlive active={view === 'projects'}>
             <ProjectsView newProjectSignal={newProjectSignal} openRequest={openProject} onImport={(path) => setImporting({ path })} />
           </KeepAlive>
+          {view === 'calendar' && <CalendarView openDay={openDay} />}
           <KeepAlive active={view === 'assistant'}>
             <div className="assistant-view">
               <header className="toolbar">

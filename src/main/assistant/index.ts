@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, systemPreferences } from 'electron'
 import { IPC } from '@shared/api'
 import { ASSISTANT_METHODS, type AssistantApi, type ChatMark, type ChatMessageView, type ChatSummary, type RecordingView } from '@shared/assistant'
 import { cleanMarkdown } from '@shared/markdown'
@@ -15,7 +15,9 @@ import { bookData } from '../book/data'
 import { mediaUrl } from '../media-urls'
 import type { DataPaths } from '../paths'
 import { addRenders, getProject, updateProject } from '../projects'
-import instructions from './consignes-v2.txt?raw'
+import { calendarChanged, nowLine } from '../calendar'
+import { CALENDAR_TOOLS, runCalendarTool } from '../calendar/store'
+import instructions from './consignes-v3.txt?raw'
 
 const DEFAULT_TITLE = 'Nouvelle discussion'
 const HISTORY = 40 // messages relus à chaque envoi
@@ -53,7 +55,8 @@ const TOOLS: ChatTool[] = [
       description: 'Enregistre une information durable dans le mémo (du projet, ou de l’entreprise dans une discussion générale).',
       parameters: { type: 'object', properties: { fact: { type: 'string' } }, required: ['fact'] }
     }
-  }
+  },
+  ...CALENDAR_TOOLS
 ]
 
 interface MessageRow {
@@ -187,7 +190,7 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
   }
 
   const systemPrompt = (projectId: number | null): string => {
-    const parts = [instructions.trim(), `Nous sommes le ${new Date().toLocaleDateString('fr-FR', { dateStyle: 'full' })}.`]
+    const parts = [instructions.trim(), nowLine()]
     const company = getAiSettings(db).companyMemory
     if (company) parts.push(`# Mémo de l'entreprise (écrit par Mélanie)\n${company}`)
     if (projectId !== null) {
@@ -373,7 +376,12 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
                 result = ok.length
                   ? `${ok.length} image(s) produite(s) : ${ok.map((id) => `image n° ${id}`).join(', ')}.${errors.length ? ` Échec d'un moteur : ${errors[0]}` : ''}`
                   : `La retouche a échoué : ${errors[0] ?? 'raison inconnue'}`
-              } else result = 'Outil inconnu.'
+              } else {
+                const r = runCalendarTool(db, call.function.name, args, chat.project_id)
+                result = r?.result ?? 'Outil inconnu.'
+                if (r?.note) notes.push(r.note)
+                if (r?.changed.length) calendarChanged(r.changed)
+              }
             } catch (e) {
               result = `Erreur : ${(e as Error).message}`
             }
@@ -396,6 +404,53 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
         .map(view)
     },
     cancel: async () => running?.abort(),
+
+    // Dictée : le son du micro devient un texte propre, prêt à envoyer (comme la dictée de Claude ou de ChatGPT).
+    microphoneAccess: async () => (process.platform === 'darwin' ? systemPreferences.askForMediaAccess('microphone') : true),
+    dictate: async (chunks, durationS) => {
+      const key = requireOpenRouterKey(db)
+      checkCap(db, Math.max(0.2, Math.ceil(durationS / 60) * 0.3))
+      const { audioModel } = getAiSettings(db)
+      let cost = 0
+      try {
+        const parts = await Promise.all(
+          chunks.map(async (chunk) => {
+            const out = await chatCompletion(
+              key,
+              fetchJson,
+              {
+                model: audioModel,
+                messages: [
+                  {
+                    role: 'user',
+                    content: [
+                      {
+                        type: 'text',
+                        text:
+                          'Voici un message dicté à voix haute par une décoratrice d’intérieur, pour son assistant ou son agenda. ' +
+                          'Écris-le tel qu’elle l’aurait tapé : en français, ponctué, avec majuscules et chiffres (dates, heures, prix, cotes). ' +
+                          'Retire les hésitations (« euh », « bah »), les faux départs et les répétitions ; si elle se reprend (« non, plutôt jeudi »), garde seulement sa version finale. ' +
+                          'Corrige un mot visiblement mal prononcé d’après le contexte (décoration, mobilier, matériaux, couleurs, noms de marques). ' +
+                          'Ne réponds pas à la demande et n’ajoute rien : renvoie seulement le texte. Si l’extrait est silencieux, ne renvoie rien.'
+                      },
+                      { type: 'input_audio', input_audio: { data: Buffer.from(chunk).toString('base64'), format: 'wav' } }
+                    ]
+                  }
+                ]
+              },
+              AbortSignal.timeout(120_000)
+            )
+            cost += out.costCents
+            return out.text.trim()
+          })
+        )
+        return parts.filter(Boolean).join(' ')
+      } catch (e) {
+        throw new Error(`La dictée n’a pas pu être transcrite : ${(e as Error).message}`)
+      } finally {
+        recordUsage(db, 'transcription', audioModel, cost)
+      }
+    },
 
     memory: async (projectId) => getMemory(projectId),
     saveMemory: async (projectId, text) => setMemory(projectId, text),

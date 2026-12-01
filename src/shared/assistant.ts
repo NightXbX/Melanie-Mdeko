@@ -60,6 +60,9 @@ export interface AssistantApi {
   // Envoie un message (texte, images jointes et leurs repères rouges) ; renvoie la réponse de l'assistant.
   send(chatId: number, text: string, imageIds: number[], marks?: ChatMark[]): Promise<ChatMessageView[]>
   cancel(): Promise<void>
+  // Dictée au micro : autorisation du Mac, puis le son (morceaux WAV 16 kHz) → texte propre.
+  microphoneAccess(): Promise<boolean>
+  dictate(chunks: Uint8Array[], durationS: number): Promise<string>
   memory(projectId: number | null): Promise<string>
   saveMemory(projectId: number | null, text: string): Promise<void>
   recordings(projectId: number): Promise<RecordingView[]>
@@ -78,7 +81,7 @@ export interface AssistantApi {
 }
 
 export const ASSISTANT_METHODS = [
-  'listChats', 'createChat', 'renameChat', 'deleteChat', 'restoreChat', 'messages', 'send', 'cancel', 'memory', 'saveMemory',
+  'listChats', 'createChat', 'renameChat', 'deleteChat', 'restoreChat', 'messages', 'send', 'cancel', 'microphoneAccess', 'dictate', 'memory', 'saveMemory',
   'recordings', 'addRecording', 'deleteRecording', 'listModels', 'useAsReport', 'addAsRender', 'estimatePriceCheck', 'checkPrices',
   'stopPriceCheck', 'applyPrice'
 ] as const satisfies readonly (keyof AssistantApi)[]

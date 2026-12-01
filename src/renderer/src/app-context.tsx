@@ -3,14 +3,15 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 interface Toast {
   id: number
   message: string
-  undoable: boolean
+  // true : la dernière action de la base (⌘Z) ; une fonction : l'annulation propre à un écran.
+  undoable: boolean | (() => void)
 }
 
 interface AppContextValue {
   // Change à chaque modification des données : les écrans s'en servent pour se recharger.
   dataVersion: number
   refresh(): void
-  notify(message: string, undoable?: boolean): void
+  notify(message: string, undoable?: boolean | (() => void)): void
   undo(): Promise<void>
 }
 
@@ -50,7 +51,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => setDataVersion((v) => v + 1), [])
 
-  const notify = useCallback((message: string, undoable = false) => {
+  const notify = useCallback((message: string, undoable: boolean | (() => void) = false) => {
     clearTimeout(timer.current)
     setToast({ id: Date.now(), message, undoable })
     timer.current = setTimeout(() => setToast(null), 6000)
@@ -88,7 +89,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
               type="button"
               onClick={() => {
                 setToast(null)
-                void undo()
+                if (typeof toast.undoable === 'function') toast.undoable()
+                else void undo()
               }}
             >
               Annuler

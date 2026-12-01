@@ -25,8 +25,9 @@ mac:
   extendInfo:
     CFBundleDevelopmentRegion: fr
     LSHasLocalizedDisplayName: false
-    # Question posée par macOS la première fois que Mdeko prépare un mail dans Mail.
-    NSAppleEventsUsageDescription: Mdeko prépare dans Mail le message pour votre client, avec le design book en pièce jointe.
+    # Questions posées par macOS la première fois : piloter Mail et Calendrier, utiliser le micro (dictée).
+    NSAppleEventsUsageDescription: Mdeko prépare dans Mail le message pour votre client et copie vos rendez-vous dans Calendrier, pour les retrouver sur votre iPhone.
+    NSMicrophoneUsageDescription: Mdeko utilise le micro quand vous dictez un message à l’assistant ou un rendez-vous.
 dmg:
   title: Mdeko
 # Version Windows : pour que le développeur teste l'appli sur son PC (non signée, comme sur Mac).

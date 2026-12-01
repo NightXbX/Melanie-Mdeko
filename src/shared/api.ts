@@ -1,5 +1,6 @@
 // Contrat entre le processus principal et l'interface (exposé via le preload).
 import type { AssistantApi, PriceCheckProgress } from './assistant'
+import type { CalendarApi } from './calendar'
 import type { BookAdjustment, DeletedNote, ObjectKind, ObjectStyle, Page } from './book'
 import type { CropRect } from './crop'
 import type {
@@ -366,6 +367,10 @@ export interface MdekoApi {
   ai: AiApi
   homebyme: HomeByMeApi
   assistant: AssistantApi
+  calendar: CalendarApi
+  // Calendrier modifié (par l'assistant, un abonnement…) ; clic sur un rappel : jour à montrer.
+  onCalendarChanged(listener: () => void): () => void
+  onCalendarOpen(listener: (day: string) => void): () => void
   getAppInfo(): Promise<AppInfo>
   openDataFolder(): Promise<void>
   backupNow(): Promise<string>
@@ -460,7 +465,10 @@ export const IPC = {
   projects: 'projects:call',
   ai: 'ai:call',
   homebyme: 'homebyme:call',
-  assistant: 'assistant:call'
+  assistant: 'assistant:call',
+  calendar: 'calendar:call',
+  calendarChanged: 'calendar:changed',
+  calendarOpen: 'calendar:open'
 } as const
 
 export const PROJECT_METHODS = [

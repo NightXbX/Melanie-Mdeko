@@ -9,6 +9,7 @@ import { registerIpc } from './ipc'
 import { registerAiIpc } from './ai'
 import { registerHomeByMeIpc } from './homebyme'
 import { registerAssistantIpc } from './assistant'
+import { registerCalendarIpc } from './calendar'
 import { registerProjectsIpc } from './projects-ipc'
 import { handleMedia, registerMediaScheme } from './media'
 import { attachContextMenu } from './context-menu'
@@ -66,6 +67,7 @@ function start(): void {
   registerAiIpc(db, paths)
   registerHomeByMeIpc(db)
   registerAssistantIpc(db, paths)
+  registerCalendarIpc(db)
   registerUpdates(db, paths)
   buildMenu({
     backupNow: () => backupNow(),

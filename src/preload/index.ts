@@ -1,4 +1,5 @@
 import { ASSISTANT_METHODS, type AssistantApi } from '@shared/assistant'
+import { CALENDAR_METHODS, type CalendarApi } from '@shared/calendar'
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import { AI_METHODS, HOMEBYME_METHODS, IPC, PROJECT_METHODS, type AiApi, type HomeByMeApi, type LinkCheckProgress, type MdekoApi, type MenuCommand, type ProjectsApi, type UpdateInfo } from '@shared/api'
 
@@ -16,11 +17,26 @@ const assistant = Object.fromEntries(
   ASSISTANT_METHODS.map((method) => [method, (...args: unknown[]) => ipcRenderer.invoke(IPC.assistant, method, ...args)])
 ) as unknown as AssistantApi
 
+const calendar = Object.fromEntries(
+  CALENDAR_METHODS.map((method) => [method, (...args: unknown[]) => ipcRenderer.invoke(IPC.calendar, method, ...args)])
+) as unknown as CalendarApi
+
 const api: MdekoApi = {
   projects,
   ai,
   assistant,
   homebyme,
+  calendar,
+  onCalendarChanged: (listener) => {
+    const handler = () => listener()
+    ipcRenderer.on(IPC.calendarChanged, handler)
+    return () => ipcRenderer.removeListener(IPC.calendarChanged, handler)
+  },
+  onCalendarOpen: (listener) => {
+    const handler = (_e: IpcRendererEvent, day: string) => listener(day)
+    ipcRenderer.on(IPC.calendarOpen, handler)
+    return () => ipcRenderer.removeListener(IPC.calendarOpen, handler)
+  },
   getAppInfo: () => ipcRenderer.invoke(IPC.getAppInfo),
   openDataFolder: () => ipcRenderer.invoke(IPC.openDataFolder),
   backupNow: () => ipcRenderer.invoke(IPC.backupNow),
