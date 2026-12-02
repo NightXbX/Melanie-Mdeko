@@ -1,30 +1,46 @@
 import { useEffect, useRef, useState } from 'react'
-import { prepareRecording } from '../lib/audio'
+import { prepareRecording, wav } from '../lib/audio'
+import { downsample, SpeechSegmenter } from '../lib/live-dictation'
 import { Icon } from './Icon'
 
-// Dictée au micro, comme dans Claude ou ChatGPT : un clic pour parler, un clic pour finir. Le son est
-// transcrit par le modèle audio des Réglages, qui rend un texte propre (ponctuation, sans « euh »,
-// version finale quand on se reprend) ; le texte s'ajoute au champ, à relire avant d'envoyer.
+// Dictée au micro : un clic pour parler, un clic pour finir. Le texte s'écrit pendant qu'elle parle (chaque bout
+// de phrase, entre deux pauses, est écouté par le modèle audio des Réglages) ; à la fin, tout l'enregistrement est
+// relu d'un coup pour un texte propre (ponctuation, sans « euh », version finale quand on se reprend).
+// onLive : texte provisoire pendant la dictée (null = dictée annulée, remettre le champ comme avant).
 
 const MAX_SECONDS = 10 * 60
 const cleanError = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
-type State = { step: 'idle' } | { step: 'recording'; seconds: number } | { step: 'transcribing' }
+type State = { step: 'idle' } | { step: 'recording'; seconds: number } | { step: 'finishing'; live: boolean }
 
-export function DictationButton({ onText, onError, disabled }: { onText(text: string): void; onError(message: string | null): void; disabled?: boolean }) {
+interface Props {
+  onText(text: string): void
+  onLive?(text: string | null): void
+  onError(message: string | null): void
+  disabled?: boolean
+}
+
+export function DictationButton(props: Props) {
   const [state, setState] = useState<State>({ step: 'idle' })
   const [level, setLevel] = useState(0)
   const recorder = useRef<MediaRecorder | null>(null)
   const cleanup = useRef<() => void>(() => {})
   const cancelled = useRef(false)
+  // Toujours les dernières fonctions du parent (la dictée dure plus longtemps qu'un rendu).
+  const latest = useRef(props)
+  latest.current = props
 
-  useEffect(() => () => {
-    cancelled.current = true
-    recorder.current?.stop()
-    cleanup.current()
-  }, [])
+  useEffect(
+    () => () => {
+      cancelled.current = true
+      recorder.current?.stop()
+      cleanup.current()
+    },
+    []
+  )
 
   const start = async () => {
+    const { onError } = latest.current
     onError(null)
     if (!(await window.mdeko.assistant.microphoneAccess())) {
       onError('Le micro n’est pas autorisé pour Mdeko : Réglages Système › Confidentialité et sécurité › Micro, cochez Mdeko.')
@@ -41,11 +57,13 @@ export function DictationButton({ onText, onError, disabled }: { onText(text: st
       )
       return
     }
-    // Niveau du son, pour voir que le micro entend.
     const context = new AudioContext()
+    const source = context.createMediaStreamSource(stream)
+
+    // Niveau du son, pour voir que le micro entend.
     const analyser = context.createAnalyser()
     analyser.fftSize = 256
-    context.createMediaStreamSource(stream).connect(analyser)
+    source.connect(analyser)
     const samples = new Uint8Array(analyser.fftSize)
     let frame = 0
     const tick = () => {
@@ -56,6 +74,36 @@ export function DictationButton({ onText, onError, disabled }: { onText(text: st
       frame = requestAnimationFrame(tick)
     }
     tick()
+
+    // Texte en direct : chaque bout de phrase part à l'écoute dès qu'elle marque une pause.
+    const pieces: string[] = []
+    const pending: Promise<void>[] = []
+    let liveBroken = false
+    let finished = false
+    const liveText = () => pieces.filter(Boolean).join(' ')
+    const segmenter = new SpeechSegmenter((segment) => {
+      if (liveBroken) return
+      const i = pieces.push('') - 1
+      pending.push(
+        window.mdeko.assistant
+          .dictatePart(wav(segment), liveText())
+          .then((text) => {
+            pieces[i] = text.trim()
+            if (!finished && !cancelled.current) latest.current.onLive?.(liveText())
+          })
+          // Le texte final (relu à la fin) dira ce qui ne va pas : ici, on arrête seulement le direct.
+          .catch(() => void (liveBroken = true))
+      )
+    })
+    // ScriptProcessor : simple et suffisant pour lire le son au fil de l'eau (rien n'est rejoué : gain nul).
+    const tap = context.createScriptProcessor(4096, 1, 1)
+    const mute = context.createGain()
+    mute.gain.value = 0
+    tap.onaudioprocess = (e) => segmenter.push(downsample(e.inputBuffer.getChannelData(0), context.sampleRate))
+    source.connect(tap)
+    tap.connect(mute)
+    mute.connect(context.destination)
+
     const startedAt = Date.now()
     const timer = setInterval(() => {
       const seconds = Math.floor((Date.now() - startedAt) / 1000)
@@ -65,6 +113,7 @@ export function DictationButton({ onText, onError, disabled }: { onText(text: st
     cleanup.current = () => {
       clearInterval(timer)
       cancelAnimationFrame(frame)
+      tap.onaudioprocess = null
       stream.getTracks().forEach((t) => t.stop())
       void context.close()
       setLevel(0)
@@ -78,19 +127,37 @@ export function DictationButton({ onText, onError, disabled }: { onText(text: st
       recorder.current = null
       if (cancelled.current) {
         cancelled.current = false
+        finished = true
+        latest.current.onLive?.(null)
         setState({ step: 'idle' })
         return
       }
-      setState({ step: 'transcribing' })
+      segmenter.flush()
+      setState({ step: 'finishing', live: !!liveText() })
       try {
         const blob = new Blob(parts, { type: rec.mimeType || 'audio/webm' })
         const sound = await prepareRecording(new File([blob], 'dictee.webm', { type: blob.type }))
-        if (sound.durationS < 0.5) return
-        const text = await window.mdeko.assistant.dictate(sound.chunks, sound.durationS)
-        if (text.trim()) onText(text.trim())
-        else onError('Je n’ai rien entendu : rapprochez-vous du micro et réessayez.')
+        if (sound.durationS < 0.5) {
+          finished = true
+          latest.current.onLive?.(null)
+          return
+        }
+        // Relecture de tout l'enregistrement ; si elle échoue, le texte écrit en direct reste.
+        const [final] = await Promise.allSettled([window.mdeko.assistant.dictate(sound.chunks, sound.durationS), Promise.all(pending)])
+        finished = true
+        const text = final.status === 'fulfilled' && final.value.trim() ? final.value.trim() : liveText()
+        if (text) latest.current.onText(text)
+        else {
+          latest.current.onLive?.(null)
+          latest.current.onError(final.status === 'rejected' ? cleanError(final.reason) : 'Je n’ai rien entendu : rapprochez-vous du micro et réessayez.')
+        }
       } catch (e) {
-        onError(cleanError(e))
+        finished = true
+        if (liveText()) latest.current.onText(liveText())
+        else {
+          latest.current.onLive?.(null)
+          latest.current.onError(cleanError(e))
+        }
       } finally {
         setState({ step: 'idle' })
       }
@@ -125,16 +192,16 @@ export function DictationButton({ onText, onError, disabled }: { onText(text: st
       </span>
     )
   }
-  if (state.step === 'transcribing') {
+  if (state.step === 'finishing') {
     return (
       <span className="dictation is-transcribing">
         <span className="assistant-dots" />
-        J’écris ce que vous avez dit…
+        {state.live ? 'Je relis…' : 'J’écris ce que vous avez dit…'}
       </span>
     )
   }
   return (
-    <button type="button" className="dictation-mic" title="Dicter" disabled={disabled} onClick={() => void start()}>
+    <button type="button" className="dictation-mic" title="Dicter" disabled={props.disabled} onClick={() => void start()}>
       <Icon name="mic" size={18} />
     </button>
   )

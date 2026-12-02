@@ -12,7 +12,10 @@ export const DEFAULT_CAP_CENTS = 1000 // 10 $ par mois
 export const DEFAULT_CHAT_MODEL = 'openai/gpt-5.4'
 // Vérification des prix : un modèle économique suffit (réglage caché « ai_check_model »).
 export const DEFAULT_CHECK_MODEL = 'openai/gpt-5.4-mini'
-export const DEFAULT_AUDIO_MODEL = 'google/gemini-2.5-flash'
+// Écoute des vocaux et de la dictée : rapide et économique. Si le modèle des Réglages disparaît d'OpenRouter,
+// le premier de la liste de repli encore proposé le remplace tout seul (gemini-2.5-flash a été retiré fin 2026).
+export const DEFAULT_AUDIO_MODEL = 'google/gemini-3.1-flash-lite'
+export const AUDIO_FALLBACK_MODELS = [DEFAULT_AUDIO_MODEL, '~google/gemini-flash-latest', 'google/gemini-3.5-flash', 'openai/gpt-audio-mini']
 const DEFAULT_ESTIMATE_CENTS = 10 // coût supposé d'une image tant qu'on n'a rien mesuré
 
 const setting = (db: DatabaseSync, key: string) =>

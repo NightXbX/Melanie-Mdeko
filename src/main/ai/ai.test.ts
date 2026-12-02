@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { migrate, openDatabase } from '../db/database'
 import { createProject, getProject } from '../projects'
-import { openRouterProvider, type Fetch } from './openrouter'
+import { chatCompletion, OpenRouterError, openRouterProvider, replacementAudioModel, type Fetch } from './openrouter'
 import { addProposal, currentImage, duelScore, estimateCents, getAiSettings, keepVersion, monthSpentCents, renderHistory, saveAiSettings, showVersion } from './versions'
 
 let db: DatabaseSync
@@ -53,6 +53,26 @@ describe('assistant IA : connecteur OpenRouter', () => {
   it('traduit les erreurs en français', async () => {
     await expect(openRouterProvider('cle', () => reply(402, {})).edit({ model: 'm', prompt: 'p', images: [] })).rejects.toThrow('crédit OpenRouter est épuisé')
     await expect(openRouterProvider('cle', () => reply(200, { data: [] })).edit({ model: 'm', prompt: 'p', images: [] })).rejects.toThrow('pas renvoyé d’image')
+  })
+
+  it('modèle de discussion ou d’écoute disparu : le dit, sans parler de moteur d’images', async () => {
+    const call = chatCompletion('cle', () => reply(404, { error: { message: 'No endpoints found' } }), { model: 'google/gemini-2.5-flash', messages: [] })
+    await expect(call).rejects.toThrow('Le modèle « google/gemini-2.5-flash » n’existe plus sur OpenRouter')
+    await expect(call).rejects.toBeInstanceOf(OpenRouterError)
+  })
+
+  it('remplace un modèle d’écoute disparu par le premier encore proposé qui écoute le son', async () => {
+    const models = {
+      data: [
+        { id: 'google/gemini-3.5-flash', architecture: { input_modalities: ['text', 'image', 'audio'] } },
+        { id: '~google/gemini-flash-latest', architecture: { input_modalities: ['text'] } }
+      ]
+    }
+    const fetch: Fetch = () => reply(200, models)
+    expect(await replacementAudioModel('cle', fetch, 'google/gemini-2.5-flash', ['google/gemini-3.1-flash-lite', '~google/gemini-flash-latest', 'google/gemini-3.5-flash'])).toBe(
+      'google/gemini-3.5-flash'
+    )
+    expect(await replacementAudioModel('cle', fetch, 'google/gemini-3.5-flash', ['google/gemini-3.5-flash'])).toBeNull()
   })
 })
 

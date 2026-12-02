@@ -7,9 +7,9 @@ import { ASSISTANT_METHODS, type AssistantApi, type ChatMark, type ChatMessageVi
 import { cleanMarkdown } from '@shared/markdown'
 import { aiImages, fetchJson, requireOpenRouterKey } from '../ai'
 import imageInstructions from '../ai/instructions-v2.txt?raw'
-import { chatCompletion, listChatModels, openRouterProvider, type ChatContent, type ChatMessage, type ChatTool } from '../ai/openrouter'
+import { chatCompletion, listChatModels, OpenRouterError, openRouterProvider, replacementAudioModel, type ChatContent, type ChatMessage, type ChatTool } from '../ai/openrouter'
 import { applyFoundPrice, checkPrices, PRICE_CHECK_ESTIMATE_CENTS, priceCheckTargets } from '../ai/prices'
-import { checkCap, checkModel, getAiSettings, recordUsage } from '../ai/versions'
+import { AUDIO_FALLBACK_MODELS, checkCap, checkModel, getAiSettings, recordUsage, saveAiSettings } from '../ai/versions'
 import { readPageHtml } from '../ipc'
 import { bookData } from '../book/data'
 import { mediaUrl } from '../media-urls'
@@ -26,6 +26,14 @@ const IMAGE_WIDTH = 1536
 const EDIT_WIDTH = 2048 // image retouchée et sa copie annotée
 const TIMEOUT = 5 * 60 * 1000
 const CHAT_ESTIMATE_CENTS = 3
+
+// Consigne de la dictée : le texte tel qu'elle l'aurait tapé.
+const DICTATION_PROMPT =
+  'Voici un message dicté à voix haute par une décoratrice d’intérieur, pour son assistant ou son agenda. ' +
+  'Écris-le tel qu’elle l’aurait tapé : en français, ponctué, avec majuscules et chiffres (dates, heures, prix, cotes). ' +
+  'Retire les hésitations (« euh », « bah »), les faux départs et les répétitions ; si elle se reprend (« non, plutôt jeudi »), garde seulement sa version finale. ' +
+  'Corrige un mot visiblement mal prononcé d’après le contexte (décoration, mobilier, matériaux, couleurs, noms de marques). ' +
+  'Ne réponds pas à la demande et n’ajoute rien : renvoie seulement le texte. Si l’extrait est silencieux, ne renvoie rien.'
 
 const TOOLS: ChatTool[] = [
   {
@@ -153,6 +161,41 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
   const setMemory = (projectId: number | null, text: string) => {
     if (projectId === null) db.prepare("INSERT INTO settings (key, value) VALUES ('ai_company_memory', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(text.trim())
     else db.prepare('UPDATE projects SET ai_memory = ? WHERE id = ?').run(text.trim() || null, projectId)
+  }
+
+  // Un extrait de son (WAV) et sa consigne → le texte entendu.
+  const listen = (key: string, model: string, prompt: string, chunk: Uint8Array, signal: AbortSignal) =>
+    chatCompletion(
+      key,
+      fetchJson,
+      {
+        model,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'input_audio', input_audio: { data: Buffer.from(chunk).toString('base64'), format: 'wav' } }
+            ]
+          }
+        ]
+      },
+      signal
+    )
+
+  // Modèle d'écoute des Réglages ; s'il a disparu d'OpenRouter (404), le premier remplaçant encore proposé
+  // est enregistré dans les Réglages et la demande repart avec lui.
+  const withAudioModel = async <T,>(key: string, run: (model: string) => Promise<T>): Promise<T> => {
+    const { audioModel } = getAiSettings(db)
+    try {
+      return await run(audioModel)
+    } catch (e) {
+      if (!(e instanceof OpenRouterError && e.status === 404)) throw e
+      const replacement = await replacementAudioModel(key, fetchJson, audioModel, AUDIO_FALLBACK_MODELS).catch(() => null)
+      if (!replacement) throw e
+      saveAiSettings(db, { audioModel: replacement })
+      return run(replacement)
+    }
   }
 
   // Ce que l'assistant sait du projet : relu à chaque message, donc toujours à jour. Ni adresse, ni téléphone,
@@ -410,45 +453,44 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
     dictate: async (chunks, durationS) => {
       const key = requireOpenRouterKey(db)
       checkCap(db, Math.max(0.2, Math.ceil(durationS / 60) * 0.3))
-      const { audioModel } = getAiSettings(db)
       let cost = 0
+      let used = ''
       try {
-        const parts = await Promise.all(
-          chunks.map(async (chunk) => {
-            const out = await chatCompletion(
-              key,
-              fetchJson,
-              {
-                model: audioModel,
-                messages: [
-                  {
-                    role: 'user',
-                    content: [
-                      {
-                        type: 'text',
-                        text:
-                          'Voici un message dicté à voix haute par une décoratrice d’intérieur, pour son assistant ou son agenda. ' +
-                          'Écris-le tel qu’elle l’aurait tapé : en français, ponctué, avec majuscules et chiffres (dates, heures, prix, cotes). ' +
-                          'Retire les hésitations (« euh », « bah »), les faux départs et les répétitions ; si elle se reprend (« non, plutôt jeudi »), garde seulement sa version finale. ' +
-                          'Corrige un mot visiblement mal prononcé d’après le contexte (décoration, mobilier, matériaux, couleurs, noms de marques). ' +
-                          'Ne réponds pas à la demande et n’ajoute rien : renvoie seulement le texte. Si l’extrait est silencieux, ne renvoie rien.'
-                      },
-                      { type: 'input_audio', input_audio: { data: Buffer.from(chunk).toString('base64'), format: 'wav' } }
-                    ]
-                  }
-                ]
-              },
-              AbortSignal.timeout(120_000)
-            )
-            cost += out.costCents
-            return out.text.trim()
-          })
-        )
+        const parts = await withAudioModel(key, (model) => {
+          used = model
+          return Promise.all(
+            chunks.map(async (chunk) => {
+              const out = await listen(key, model, DICTATION_PROMPT, chunk, AbortSignal.timeout(120_000))
+              cost += out.costCents
+              return out.text.trim()
+            })
+          )
+        })
         return parts.filter(Boolean).join(' ')
       } catch (e) {
         throw new Error(`La dictée n’a pas pu être transcrite : ${(e as Error).message}`)
       } finally {
-        recordUsage(db, 'transcription', audioModel, cost)
+        recordUsage(db, 'transcription', used, cost)
+      }
+    },
+    // Dictée en direct : chaque bout de phrase (entre deux pauses) s'écrit pendant qu'elle parle.
+    dictatePart: async (chunk, before) => {
+      const key = requireOpenRouterKey(db)
+      checkCap(db, 0.05)
+      let cost = 0
+      let used = ''
+      try {
+        const context = before.trim()
+          ? ` Ceci est la suite d’une dictée en cours ; ce qui précède est déjà écrit : « ${before.trim().slice(-300)} ». Écris seulement la suite, sans répéter ce qui précède.`
+          : ''
+        return await withAudioModel(key, async (model) => {
+          used = model
+          const out = await listen(key, model, DICTATION_PROMPT + context, chunk, AbortSignal.timeout(30_000))
+          cost += out.costCents
+          return out.text.trim()
+        })
+      } finally {
+        recordUsage(db, 'transcription', used, cost)
       }
     },
 
@@ -467,7 +509,6 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
       const key = requireOpenRouterKey(db)
       // Environ 0,1 centime par minute d'écoute avec un modèle Flash : marge large.
       checkCap(db, Math.ceil(input.durationS / 60) * 0.5)
-      const { audioModel } = getAiSettings(db)
       const id = Number(
         db.prepare('INSERT INTO project_recordings (project_id, name, duration_s) VALUES (?, ?, ?)').run(projectId, input.name, input.durationS).lastInsertRowid
       )
@@ -482,44 +523,31 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
       running = controller
       try {
         const parts: string[] = new Array(input.chunks.length).fill('')
-        let next = 0
         let cost = 0
-        const worker = async () => {
-          while (next < input.chunks.length) {
-            const i = next++
-            const minutes = (start: number) => `${Math.floor(start / 60)} min`
-            const out = await chatCompletion(
-              key,
-              fetchJson,
-              {
-                model: audioModel,
-                messages: [
-                  {
-                    role: 'user',
-                    content: [
-                      {
-                        type: 'text',
-                        text:
-                          'Transcris fidèlement cet extrait audio (réunion d’une décoratrice d’intérieur avec un client ou un artisan), en français. ' +
-                          'Va à la ligne à chaque changement de personne. Garde tous les chiffres, cotes, matériaux, couleurs et prix. ' +
-                          'Ne résume pas, n’ajoute aucun commentaire ; si l’extrait est silencieux, ne réponds rien.' +
-                          (input.chunks.length > 1 ? ` (Extrait ${i + 1} sur ${input.chunks.length}, à partir de ${minutes(i * 300)}.)` : '')
-                      },
-                      { type: 'input_audio', input_audio: { data: Buffer.from(input.chunks[i]).toString('base64'), format: 'wav' } }
-                    ]
-                  }
-                ]
-              },
-              controller.signal
-            )
-            cost += out.costCents
-            parts[i] = out.text.trim()
+        let used = ''
+        const transcribe = async (model: string) => {
+          used = model
+          let next = 0
+          const worker = async () => {
+            while (next < input.chunks.length) {
+              const i = next++
+              const minutes = (start: number) => `${Math.floor(start / 60)} min`
+              const prompt =
+                'Transcris fidèlement cet extrait audio (réunion d’une décoratrice d’intérieur avec un client ou un artisan), en français. ' +
+                'Va à la ligne à chaque changement de personne. Garde tous les chiffres, cotes, matériaux, couleurs et prix. ' +
+                'Ne résume pas, n’ajoute aucun commentaire ; si l’extrait est silencieux, ne réponds rien.' +
+                (input.chunks.length > 1 ? ` (Extrait ${i + 1} sur ${input.chunks.length}, à partir de ${minutes(i * 300)}.)` : '')
+              const out = await listen(key, model, prompt, input.chunks[i], controller.signal)
+              cost += out.costCents
+              parts[i] = out.text.trim()
+            }
           }
+          await Promise.all([worker(), worker(), worker()])
         }
         try {
-          await Promise.all([worker(), worker(), worker()])
+          await withAudioModel(key, transcribe)
         } finally {
-          recordUsage(db, 'transcription', audioModel, cost)
+          recordUsage(db, 'transcription', used, cost)
         }
         const transcript = parts.filter(Boolean).join('\n\n')
         db.prepare('UPDATE project_recordings SET transcript = ? WHERE id = ?').run(transcript, id)

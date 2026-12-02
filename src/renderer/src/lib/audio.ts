@@ -3,12 +3,12 @@ import type { RecordingInput } from '@shared/assistant'
 // Prépare un vocal (Dictaphone de l'iPhone : .m4a, ou tout autre format audio) pour la transcription :
 // le son est lu par Chromium, ramené à 16 kHz en mono, puis découpé en morceaux WAV de 5 minutes.
 
-const RATE = 16_000
+export const RATE = 16_000
 const CHUNK_SECONDS = 300
 
 export const isAudio = (f: File) => f.type.startsWith('audio/') || /\.(m4a|mp3|wav|aac|caf|ogg|opus|flac|aif|aiff|webm)$/i.test(f.name)
 
-function wav(samples: Float32Array): Uint8Array {
+export function wav(samples: Float32Array): Uint8Array {
   const buffer = new ArrayBuffer(44 + samples.length * 2)
   const v = new DataView(buffer)
   const ascii = (at: number, s: string) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)))

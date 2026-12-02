@@ -442,6 +442,7 @@ function QuickAdd({ onDone }: { onDone(ids: number[]): void }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [reply, setReply] = useState<{ text: string; error: boolean } | null>(null)
+  const beforeDictation = useRef<string | null>(null) // texte du champ avant la dictée (remis si elle est annulée)
   const submit = async (value = text) => {
     if (!value.trim() || busy) return
     setBusy(true)
@@ -464,6 +465,7 @@ function QuickAdd({ onDone }: { onDone(ids: number[]): void }) {
         <input
           value={text}
           disabled={busy}
+          readOnly={beforeDictation.current !== null}
           placeholder="Dites ou écrivez un rendez-vous : « Pose des rideaux chez Mme Durand jeudi à 14 h »"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -473,7 +475,16 @@ function QuickAdd({ onDone }: { onDone(ids: number[]): void }) {
         <DictationButton
           disabled={busy}
           onError={(m) => setReply(m ? { text: m, error: true } : null)}
+          onLive={(t) => {
+            if (beforeDictation.current === null) {
+              if (t === null) return
+              beforeDictation.current = text
+            }
+            setText(t ?? beforeDictation.current)
+            if (t === null) beforeDictation.current = null
+          }}
           onText={(t) => {
+            beforeDictation.current = null
             setText(t)
             void submit(t)
           }}

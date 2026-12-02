@@ -10,6 +10,8 @@ import { markdownToHtml } from './RichText'
 
 const MARKS_WIDTH = 2048 // largeur du calque des repères rouges (celle de l'image envoyée au moteur)
 
+const appendText = (base: string, text: string) => (base.trim() ? (text ? `${base.trimEnd()} ${text}` : base) : text)
+
 // Assistant : discussions avec l'IA. Dans un projet, elle connaît tout le projet (relu à chaque message) et
 // son mémo ; les vocaux importés y sont transcrits. Sans projet : discussions générales.
 
@@ -67,6 +69,7 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
   const [dropping, setDropping] = useState(false)
   const thread = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  const dictationBase = useRef<string | null>(null) // texte tapé avant la dictée en cours
 
   const loadChats = useCallback(async () => {
     const list = await window.mdeko.assistant.listChats(projectId)
@@ -447,6 +450,7 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
                 ref={input}
                 rows={Math.min(8, Math.max(2, draft.text.split('\n').length))}
                 value={draft.text}
+                readOnly={dictationBase.current !== null}
                 placeholder={projectId === null ? 'Écrivez votre question…' : 'Demandez quelque chose sur ce projet…'}
                 onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))}
                 onPaste={(e) => {
@@ -466,8 +470,20 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
               <DictationButton
                 disabled={!!busy}
                 onError={setError}
+                onLive={(text) => {
+                  // Le texte s'écrit à la suite de ce qui était déjà tapé ; dictée annulée = champ remis comme avant.
+                  if (dictationBase.current === null) {
+                    if (text === null) return
+                    dictationBase.current = draft.text
+                  }
+                  const base = dictationBase.current
+                  if (text === null) dictationBase.current = null
+                  setDraft((d) => ({ ...d, text: text === null ? base : appendText(base, text) }))
+                }}
                 onText={(text) => {
-                  setDraft((d) => ({ ...d, text: d.text.trim() ? `${d.text.trimEnd()} ${text}` : text }))
+                  const base = dictationBase.current ?? draft.text
+                  dictationBase.current = null
+                  setDraft((d) => ({ ...d, text: appendText(base, text) }))
                   input.current?.focus()
                 }}
               />
@@ -482,7 +498,7 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
               </button>
             </div>
           </div>
-          <p className="section-note">Entrée pour envoyer, Maj + Entrée pour aller à la ligne. Le micro permet de dicter : parlez naturellement, le texte arrive propre, à relire avant d’envoyer.</p>
+          <p className="section-note">Entrée pour envoyer, Maj + Entrée pour aller à la ligne. Le micro permet de dicter : parlez naturellement, le texte s’écrit au fil de vos phrases puis se met au propre, à relire avant d’envoyer.</p>
         </div>
       </section>
 

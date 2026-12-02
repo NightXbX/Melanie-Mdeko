@@ -26,11 +26,22 @@ export type Fetch = (url: string, init: { method: string; headers: Record<string
 
 const API = 'https://openrouter.ai/api/v1'
 
-// Messages d'erreur compréhensibles par Mélanie.
-function errorMessage(status: number, detail: string): string {
+// Erreur d'OpenRouter : message pour Mélanie, statut HTTP pour le code (404 = modèle disparu).
+export class OpenRouterError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message)
+  }
+}
+
+// Messages d'erreur compréhensibles par Mélanie. `model` : modèle de discussion ou d'écoute (sinon moteur d'images).
+function errorMessage(status: number, detail: string, model?: string): string {
   if (status === 401) return 'La clé OpenRouter n’est pas valable. Vérifiez-la dans les Réglages.'
   if (status === 402) return 'Le crédit OpenRouter est épuisé : rechargez-le sur openrouter.ai (page « Credits »), ou activez la recharge automatique.'
   if (status === 403) return 'Le compte OpenRouter refuse la demande (plafond de dépense atteint ?).'
+  if (status === 404 && model) return `Le modèle « ${model} » n’existe plus sur OpenRouter : choisissez-en un autre dans les Réglages.`
   if (status === 404) return 'Ce moteur d’images n’existe plus : choisissez-en un autre dans les Réglages.'
   if (status === 413) return 'L’image est trop lourde pour être envoyée.'
   if (status === 429) return 'Trop de demandes en même temps : réessayez dans une minute.'
@@ -62,7 +73,7 @@ export function openRouterProvider(apiKey: string, fetch: Fetch): ImageEditProvi
       // Format des rendus (16:9, 2K) ; un moteur qui refuse ces options est relancé sans elles.
       let { res, json } = await call({ ...base, aspect_ratio: '16:9', resolution: '2K' }, signal)
       if (res.status === 400) ({ res, json } = await call(base, signal))
-      if (!res.ok) throw new Error(errorMessage(res.status, json.error?.message ?? ''))
+      if (!res.ok) throw new OpenRouterError(errorMessage(res.status, json.error?.message ?? ''), res.status)
       const image = json.data?.find((d) => d.b64_json)
       if (!image?.b64_json) throw new Error('Le moteur n’a pas renvoyé d’image : reformulez la demande ou réessayez.')
       return {
@@ -141,7 +152,7 @@ export async function chatCompletion(
     model?: string
     error?: { message?: string }
   }
-  if (!res.ok) throw new Error(errorMessage(res.status, json.error?.message ?? '').replace('La retouche', 'La demande'))
+  if (!res.ok) throw new OpenRouterError(errorMessage(res.status, json.error?.message ?? '', request.model).replace('La retouche', 'La demande'), res.status)
   const message = json.choices?.[0]?.message
   if (!message) throw new Error('L’assistant n’a pas répondu : réessayez.')
   return {
@@ -160,6 +171,16 @@ export async function listChatModels(apiKey: string, fetch: Fetch): Promise<{ id
   return (json.data ?? [])
     .filter((m) => (m.architecture?.output_modalities ?? ['text']).includes('text'))
     .map((m) => ({ id: m.id, name: m.name ?? m.id }))
+}
+
+// Remplaçant d'un modèle qui écoute le son, quand celui des Réglages a disparu : le premier de `preferred`
+// encore proposé par OpenRouter et qui accepte le son (null si aucun).
+export async function replacementAudioModel(apiKey: string, fetch: Fetch, current: string, preferred: string[]): Promise<string | null> {
+  const res = await fetch(`${API}/models`, { method: 'GET', headers: { Authorization: `Bearer ${apiKey}` } })
+  if (!res.ok) return null
+  const json = (await res.json()) as { data?: { id: string; architecture?: { input_modalities?: string[] } }[] }
+  const audio = new Set((json.data ?? []).filter((m) => m.architecture?.input_modalities?.includes('audio')).map((m) => m.id))
+  return preferred.find((id) => id !== current && audio.has(id)) ?? null
 }
 
 // Crédit restant sur le compte OpenRouter, en centimes de dollar (null si on ne peut pas le lire).
