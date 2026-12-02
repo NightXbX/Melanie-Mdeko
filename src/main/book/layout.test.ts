@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Element, Page } from '@shared/book'
 import { bookHtml, exported } from './html'
-import { buildBook, exportedPages, reportLayout, socialLinks, type BookArticle, type BookData, type BookNote } from './layout'
+import { buildBook, exportedPages, paintNameFit, reportLayout, socialLinks, type BookArticle, type BookData, type BookNote } from './layout'
 
 const NOTE: BookNote = { id: 5, pageKey: 'render:2', kind: 'text', x: 30, y: 180, w: 90, h: null, image: null, style: {}, text: '' }
 
@@ -402,5 +402,15 @@ describe('design book', () => {
     // Une ligne en gras n'est pas modifiable dans l'aperçu (on perdrait le gras) ; le reste l'est.
     expect(texts.find((e) => e.type === 'text' && e.runs[0].text === 'Date :')?.edit).toBeUndefined()
     expect(texts.find((e) => e.type === 'text' && e.runs[0].text === 'Porte dérobée')?.edit).toMatch(/^report:/)
+  })
+})
+
+describe('paintNameFit', () => {
+  it('garde le nom des teintes entier : plus petit, puis sur deux lignes', () => {
+    expect(paintNameFit('Lin', 50)).toEqual({ size: 9, letterSpacing: 1.5, lines: 1 })
+    const medium = paintNameFit('Vert de gris profond', 50)
+    expect(medium.lines).toBe(1)
+    expect(medium.size).toBeLessThanOrEqual(9)
+    expect(paintNameFit('Blanc cassé lumière du matin sur la colline', 50).lines).toBe(2)
   })
 })

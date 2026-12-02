@@ -4,7 +4,7 @@ import { ipcMain, nativeImage, net, safeStorage } from 'electron'
 import { AI_METHODS, IPC, type AiApi, type AiMark, type AiProposal } from '@shared/api'
 import { uploadImage } from '../article-edit'
 import type { DataPaths } from '../paths'
-import instructions from './instructions-v2.txt?raw'
+import instructions from './instructions-v3.txt?raw'
 import { overlay } from './markup'
 import { listImageModels, openRouterProvider, remainingCredit, type Fetch } from './openrouter'
 import {

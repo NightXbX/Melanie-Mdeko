@@ -13,12 +13,13 @@ export function dateLabel(bookDate: string | null): string {
   return `${MONTHS[m - 1]} ${y}`
 }
 
-type ImageRow = { rel_path: string; width: number | null; height: number | null }
+type ImageRow = { id: number; rel_path: string; width: number | null; height: number | null }
 
 function imageRef(db: DatabaseSync, dataRoot: string, where: string, value: number): ImageRef | null {
-  const r = db.prepare(`SELECT rel_path, width, height FROM images WHERE ${where} = ?`).get(value) as ImageRow | undefined
+  const r = db.prepare(`SELECT id, rel_path, width, height FROM images WHERE ${where} = ?`).get(value) as ImageRow | undefined
   if (!r) return null
   return {
+    id: r.id,
     url: `mdeko://media/${r.rel_path.split('/').map(encodeURIComponent).join('/')}`,
     path: join(dataRoot, r.rel_path),
     width: r.width ?? 1000,

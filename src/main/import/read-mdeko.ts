@@ -338,7 +338,11 @@ function readMdekoPaints(p: MdekoPage, title: string) {
     const beside = p.lines.filter((l) => l.x0 >= chip.x1 && l.x0 < chip.x1 + 12 && l.y0 >= chip.y0 - 2 && l.y0 < chip.y1)
     const legend = (below.length ? below : beside).sort((a, b) => a.y0 - b.y0).map((l) => l.text.trim())
     if (!legend.length) continue
-    const [rawName, ...rest] = legend
+    // Un nom trop long tient sur deux lignes, de même taille (la référence, en dessous, est plus petite ou plus grande).
+    const sorted = (below.length ? below : beside).sort((a, b) => a.y0 - b.y0)
+    let nameLines = 1
+    while (nameLines < sorted.length && nameLines < 2 && Math.abs(sorted[nameLines].size - sorted[0].size) < 0.05 && sorted[0].size < 7.9) nameLines++
+    const [rawName, ...rest] = [legend.slice(0, nameLines).join(' '), ...legend.slice(nameLines)]
     let brand = defaultBrand ? DEFAULT_PAINT_BRAND : header
     const details = rest.filter((t) => {
       if (/^#[0-9A-F]{6}$/i.test(t)) return false

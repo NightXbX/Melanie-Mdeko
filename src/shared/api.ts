@@ -136,9 +136,16 @@ export interface ProjectsApi {
   pages(id: number): Promise<Page[]>
   editText(id: number, key: string, text: string): Promise<void>
   addNote(id: number, pageKey: string, x: number, y: number): Promise<number>
-  moveNote(noteId: number, x: number, y: number, w?: number, h?: number): Promise<void>
+  // pageKey : l'objet passe sur une autre page du book (glissé au-dessus ou en dessous).
+  moveNote(noteId: number, x: number, y: number, w?: number, h?: number, pageKey?: string): Promise<void>
+  copyNote(id: number, noteId: number, pageKey: string, x: number, y: number): Promise<number | null>
   // Objet inséré depuis la barre d'outils de l'aperçu (texte, image, forme) ; renvoie son identifiant d'annotation.
-  addObject(id: number, pageKey: string, kind: ObjectKind, at?: { x?: number; y?: number; imageId?: number; ratio?: number }): Promise<number>
+  addObject(
+    id: number,
+    pageKey: string,
+    kind: ObjectKind,
+    at?: { x?: number; y?: number; w?: number; h?: number; imageId?: number; ratio?: number; text?: string; style?: ObjectStyle }
+  ): Promise<number>
   styleNote(noteId: number, style: ObjectStyle, replace?: boolean): Promise<ObjectStyle>
   // Renvoie l'ajustement d'avant, pour ⌘Z (restoreAdjustment).
   adjust(id: number, pageKey: string, elementId: string, patch: BookAdjustment | null): Promise<BookAdjustment | null>
@@ -486,6 +493,6 @@ export const PROJECT_METHODS = [
   'list', 'create', 'get', 'update', 'duplicate', 'trash', 'restore', 'setRooms', 'addRenders', 'updateRender', 'removeRender',
   'reorder', 'addNeed', 'setNeedRoom', 'setNeedChoice', 'setNeedAlternatives', 'setNeedImages', 'removeNeed', 'setNeedQuantity', 'setTrendImages', 'listInspirationImages', 'listPaints', 'createPaint',
   'updatePaint', 'deletePaint', 'countPaintProjects', 'updatePaintBrand', 'replaceRenderImage', 'cropRender', 'addMarker', 'moveMarker', 'removeMarker',
-  'listArtisans', 'saveArtisan', 'setLinks', 'getSettings', 'saveSettings', 'pages', 'editText', 'addNote', 'moveNote', 'addObject', 'styleNote', 'restoreNote', 'restoreAdjustment',
+  'listArtisans', 'saveArtisan', 'setLinks', 'getSettings', 'saveSettings', 'pages', 'editText', 'addNote', 'moveNote', 'copyNote', 'addObject', 'styleNote', 'restoreNote', 'restoreAdjustment',
   'deleteNote', 'adjust', 'resetPage', 'setPageHidden', 'export', 'prepareMail', 'openFolder'
 ] as const satisfies readonly (keyof ProjectsApi)[]

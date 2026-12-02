@@ -21,6 +21,7 @@ import {
   editBookText,
   listNotes,
   moveNote,
+  copyNote,
   createPaint,
   createProject,
   getProject,
@@ -252,6 +253,30 @@ describe('modifications dans l’aperçu', () => {
     editBookText(db, id, `note:${arrow}`, '')
     expect(listNotes(db, id)).toHaveLength(1)
     expect(() => addObject(db, id, 'cover', 'image')).toThrow()
+  })
+
+  it('insère les autres formes et les flèches courbes, copie et change de page', () => {
+    const id = createProject(db, '', 'Durand')
+    const star = addObject(db, id, 'cover', 'star', { x: 10, y: 20, style: { fill: '#BFB6A3' } })
+    const wave = addObject(db, id, 'cover', 'arrow', { style: { path: 'wave', bend: 3, startArrow: true, dash: 'dot' } })
+    const [s1, s2] = listNotes(db, id)
+    expect(s1).toMatchObject({ kind: 'star', x: 10, y: 20, w: 40, style: { fill: '#BFB6A3' } })
+    // Courbure bornée, valeurs inconnues ignorées.
+    expect(s2.style).toEqual({ path: 'wave', bend: 1, startArrow: true, dash: 'dot' })
+    styleNote(db, wave, { path: 'spiral', dash: 'long' } as never)
+    expect(listNotes(db, id)[1].style).toEqual({ path: 'wave', bend: 1, startArrow: true, dash: 'dot' })
+
+    // Copier-coller : même objet, autre page et autre place ; l'original ne bouge pas.
+    const copy = copyNote(db, id, star, 'intro', 50, 60)!
+    expect(listNotes(db, id).find((n) => n.id === copy)).toMatchObject({ pageKey: 'intro', kind: 'star', x: 50, y: 60, w: 40, style: { fill: '#BFB6A3' } })
+    expect(listNotes(db, id).find((n) => n.id === star)).toMatchObject({ pageKey: 'cover', x: 10 })
+    expect(copyNote(db, id, 9999, 'intro', 0, 0)).toBeNull()
+
+    // Glissé sur une autre page.
+    moveNote(db, star, 30, 40, 40, 38, 'wishes')
+    expect(listNotes(db, id).find((n) => n.id === star)).toMatchObject({ pageKey: 'wishes', x: 30, y: 40 })
+    moveNote(db, star, 31, 40)
+    expect(listNotes(db, id).find((n) => n.id === star)).toMatchObject({ pageKey: 'wishes', x: 31 })
   })
 
   it('garde la mise en forme des textes du book, effacée par « Remettre à sa place »', () => {

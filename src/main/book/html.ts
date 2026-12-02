@@ -11,7 +11,7 @@ import italic300 from '@fontsource/poppins/files/poppins-latin-300-italic.woff2?
 import italic400 from '@fontsource/poppins/files/poppins-latin-400-italic.woff2?inline'
 import italic500 from '@fontsource/poppins/files/poppins-latin-500-italic.woff2?inline'
 import { COLORS, PAGE } from './charte'
-import { lineGeometry, type Element, type Page, type Run } from '@shared/book'
+import { lineDrawing, shapePath, type Element, type Page, type Run } from '@shared/book'
 
 // Plages Unicode de Fontsource : latin (dont œ, €) et latin étendu.
 const LATIN =
@@ -68,6 +68,10 @@ function element(e: Element): string {
     case 'rect':
     case 'ellipse':
       return `<div class="el" style="${box(e)};${e.fill ? `background:${e.fill};` : ''}${e.line ? `border:${lineMm(e.lineWidth)}mm solid ${e.line};` : ''}${e.type === 'ellipse' ? 'border-radius:50%;' : ''}"></div>`
+    case 'shape': {
+      const stroke = e.line ? ` stroke="${e.line}" stroke-width="${lineMm(e.lineWidth)}" stroke-linejoin="round"` : ''
+      return `<svg class="el" viewBox="0 0 ${e.w.toFixed(2)} ${e.h.toFixed(2)}" style="${box(e)};overflow:visible"><path d="${shapePath(e.shape, e.w, e.h)}" fill="${e.fill ?? 'none'}"${stroke}/></svg>`
+    }
     case 'line':
       return lineSvg(e)
     case 'text': {
@@ -100,13 +104,12 @@ const lineMm = (pt: number | undefined) => (pt ? pt * 0.3528 : 0.25).toFixed(2)
 
 // Trait ou flèche : SVG à la taille de la boîte, tourné autour de son centre (même dessin que l'aperçu).
 function lineSvg(e: Extract<Element, { type: 'line' }>): string {
-  const g = lineGeometry(e)
+  const g = lineDrawing(e)
   const color = e.line ?? COLORS.text
-  const head = e.arrow
-    ? `<polygon points="${(e.w - g.head).toFixed(2)},${(g.y - g.head / 2).toFixed(2)} ${e.w.toFixed(2)},${g.y.toFixed(2)} ${(e.w - g.head).toFixed(2)},${(g.y + g.head / 2).toFixed(2)}" fill="${color}"/>`
-    : ''
+  const heads = g.heads.map((points) => `<polygon points="${points}" fill="${color}"/>`).join('')
+  const dash = g.dash ? ` stroke-dasharray="${g.dash}"` : ''
   const rotate = e.rotate ? `transform:rotate(${e.rotate}deg);` : ''
-  return `<svg class="el" viewBox="0 0 ${e.w.toFixed(2)} ${e.h.toFixed(2)}" style="${box(e)};overflow:visible;${rotate}"><line x1="0" y1="${g.y.toFixed(2)}" x2="${g.end.toFixed(2)}" y2="${g.y.toFixed(2)}" stroke="${color}" stroke-width="${g.width.toFixed(2)}"/>${head}</svg>`
+  return `<svg class="el" viewBox="0 0 ${e.w.toFixed(2)} ${e.h.toFixed(2)}" style="${box(e)};overflow:visible;${rotate}"><path d="${g.path}" fill="none" stroke="${color}" stroke-width="${g.width.toFixed(2)}" stroke-linecap="${g.cap}" stroke-linejoin="round"${dash}/>${heads}</svg>`
 }
 
 // Les textes vides proposés à la saisie (légende, annotation) n'apparaissent pas dans le book exporté.

@@ -1,8 +1,8 @@
-import { textKey, type BookAdjustment, type Box, type Element, type ImageRef, type ObjectKind, type ObjectStyle, type Page, type Run, type TextStyle, type Weight } from '@shared/book'
+import { SHAPE_NAMES, textKey, type BookAdjustment, type Box, type Element, type ImageRef, type ObjectKind, type ObjectStyle, type Page, type Run, type TextStyle, type Weight } from '@shared/book'
 import { cleanMarkdown, editableAsPlain, parseMarkdown, plainText, type Block, type BlockKind, type InlineRun } from '@shared/markdown'
 import type { DocumentKind } from '@shared/projects'
 import { BOTTOM, COLORS, MARGIN, PAGE, RENDER, TEXT_BLOCK, WATERMARK } from './charte'
-import { lineHeightMm, wrapLines, type TextLine } from './measure'
+import { lineHeightMm, textWidth, wrapLines, type TextLine } from './measure'
 
 export type { Element, ImageRef, Page }
 
@@ -777,6 +777,25 @@ function recapPages(needs: BookNeed[], dateLabel: string, prices: boolean): Page
 
 const CHIPS_PER_PAGE = 8
 
+// Nom d'une teinte (en capitales espacées) : sur une ligne si possible, en réduisant un peu la taille et
+// l'espacement ; sinon sur deux lignes, plus petit. Jamais coupé (avant, un nom trop long passait à la ligne
+// et la fin disparaissait dans le PDF et le diaporama). Les tailles évitent 8 pt, celle de la référence :
+// la relecture d'un book exporté (read-mdeko.ts) reconnaît ainsi les deux lignes d'un même nom.
+export function paintNameFit(name: string, width: number): { size: number; letterSpacing: number; lines: number } {
+  const PT = 25.4 / 72
+  const widthAt = (size: number, spacing: number) => textWidth(name, size, 400) + name.length * spacing * PT
+  for (const [size, letterSpacing] of [
+    [9, 1.5],
+    [9, 0.8],
+    [8.5, 0.6],
+    [7.5, 0.4],
+    [7, 0.2]
+  ] as const) {
+    if (widthAt(size, letterSpacing) <= width * 0.94) return { size, letterSpacing, lines: 1 }
+  }
+  return { size: 7.5, letterSpacing: 0.3, lines: 2 }
+}
+
 // Nuancier façon planche d'architecte : grands échantillons rectangulaires, numérotés, avec le nom, la
 // référence et la marque (où trouver la teinte) sous chacun ; une marque par page, en cartouche au-dessus d'un filet.
 function paintPages(paints: BookData['paints']): Page[] {
@@ -807,8 +826,13 @@ function paintPages(paints: BookData['paints']): Page[] {
           { type: 'rect', x, y, w, h, fill: p.hex ?? COLORS.white, line: p.hex ? undefined : COLORS.taupeLight, id: id('chip') },
           line(x, y + h + 3, w, COLORS.text, 0.15),
           text({ x, y: y + h + 5, w: 12, h: 5 }, two(n), { size: 8, weight: 500, color: COLORS.taupeDark, letterSpacing: 1 }),
-          text({ x: x + 12, y: y + h + 5, w: w - 12, h: 5 }, p.name.toUpperCase(), { size: 9, weight: 400, letterSpacing: 1.5 }, { id: id('name') }),
-          text({ x: x + 12, y: y + h + 11, w: w - 12, h: 10 }, [p.brand, p.reference].filter(Boolean).join('\n'), {
+        )
+        const name = p.name.toUpperCase()
+        const fit = paintNameFit(name, w - 12)
+        const nameH = fit.lines === 1 ? 5 : 2 * lineHeightMm(fit.size, 1.25) + 0.5
+        el.push(
+          text({ x: x + 12, y: y + h + 5, w: w - 12, h: nameH }, name, { size: fit.size, weight: 400, letterSpacing: fit.letterSpacing, lineHeight: 1.25 }, { id: id('name') }),
+          text({ x: x + 12, y: y + h + 6 + nameH, w: w - 12, h: 10 }, [p.brand, p.reference].filter(Boolean).join('\n'), {
             size: 8,
             weight: 300,
             color: COLORS.textSoft,
@@ -886,16 +910,14 @@ function note(n: BookNote): Element | null {
   const id = `note:${n.id}`
   const box = { x: n.x, y: n.y, w: n.w, h: n.h ?? 10 }
   if (n.kind === 'image') return n.image ? { ...fitted(n.image, box), id } : null
-  if (n.kind === 'rect' || n.kind === 'ellipse') {
-    return {
-      type: n.kind,
-      ...box,
-      id,
-      ...(s.fill ? { fill: s.fill } : {}),
-      line: s.line ?? (s.fill ? undefined : OBJECT_DEFAULTS.line),
-      lineWidth: s.lineWidth ?? OBJECT_DEFAULTS.lineWidth
-    }
+  const outline = {
+    ...(s.fill ? { fill: s.fill } : {}),
+    line: s.line ?? (s.fill ? undefined : OBJECT_DEFAULTS.line),
+    lineWidth: s.lineWidth ?? OBJECT_DEFAULTS.lineWidth
   }
+  if (n.kind === 'rect' || n.kind === 'ellipse') return { type: n.kind, ...box, id, ...outline }
+  const shape = SHAPE_NAMES.find((k) => k === n.kind)
+  if (shape) return { type: 'shape', shape, ...box, id, ...outline }
   if (n.kind === 'line' || n.kind === 'arrow') {
     return {
       type: 'line',
@@ -903,8 +925,13 @@ function note(n: BookNote): Element | null {
       id,
       line: s.line ?? OBJECT_DEFAULTS.line,
       lineWidth: s.lineWidth ?? OBJECT_DEFAULTS.arrowWidth,
-      arrow: n.kind === 'arrow',
-      ...(s.rotate ? { rotate: s.rotate } : {})
+      arrow: s.endArrow ?? n.kind === 'arrow',
+      ...(s.startArrow ? { arrowStart: true } : {}),
+      ...(s.rotate ? { rotate: s.rotate } : {}),
+      ...(s.path && s.path !== 'straight' ? { path: s.path } : {}),
+      ...(s.bend !== undefined ? { bend: s.bend } : {}),
+      ...(s.shift ? { shift: s.shift } : {}),
+      ...(s.dash && s.dash !== 'solid' ? { dash: s.dash } : {})
     }
   }
   const size = s.size ?? 11
@@ -942,7 +969,7 @@ function styled(e: Element, s: ObjectStyle): Element {
     }))
     return { ...e, style, runs }
   }
-  if (e.type === 'rect' || e.type === 'ellipse') {
+  if (e.type === 'rect' || e.type === 'ellipse' || e.type === 'shape') {
     return {
       ...e,
       ...(s.fill !== undefined ? { fill: s.fill || undefined } : {}),

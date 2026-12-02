@@ -653,7 +653,26 @@ const OBJECT_SIZES: Record<ObjectKind, { w: number; h: number }> = {
   rect: { w: 60, h: 40 },
   ellipse: { w: 40, h: 40 },
   line: { w: 60, h: 6 },
-  arrow: { w: 60, h: 6 }
+  arrow: { w: 60, h: 6 },
+  roundRect: { w: 60, h: 40 },
+  triangle: { w: 40, h: 35 },
+  diamond: { w: 40, h: 40 },
+  star: { w: 40, h: 38 },
+  heart: { w: 40, h: 36 },
+  callout: { w: 60, h: 36 },
+  blockArrow: { w: 50, h: 25 }
+}
+
+// Ce qu'on peut préciser en insérant un objet : endroit, taille, image, texte, mise en forme (copier-coller).
+export interface ObjectPlacement {
+  x?: number
+  y?: number
+  w?: number
+  h?: number
+  imageId?: number
+  ratio?: number
+  text?: string
+  style?: ObjectStyle
 }
 
 // Objet inséré depuis la barre d'outils de l'aperçu, au milieu de la page (ou à l'endroit donné).
@@ -662,7 +681,7 @@ export function addObject(
   projectId: number,
   pageKey: string,
   kind: ObjectKind,
-  at: { x?: number; y?: number; imageId?: number; ratio?: number } = {}
+  at: ObjectPlacement = {}
 ): number {
   if (!OBJECT_KINDS.includes(kind)) throw new Error('Objet inconnu')
   let { w, h } = OBJECT_SIZES[kind]
@@ -673,6 +692,8 @@ export function addObject(
     w = Math.min(140, 120 * ratio)
     h = w / ratio
   }
+  if (at.w && at.w > 0) w = Math.min(at.w, 400)
+  if (at.h && at.h > 0) h = Math.min(at.h, 300)
   // Au milieu de la page, décalé en escalier pour ne pas recouvrir l'objet inséré juste avant.
   const { n } = db.prepare('SELECT count(*) AS n FROM book_notes WHERE project_id = ? AND page_key = ?').get(projectId, pageKey) as { n: number }
   const shift = (n % 6) * 8
@@ -680,21 +701,49 @@ export function addObject(
   const y = at.y ?? (210 - h) / 2 + shift
   const id = Number(
     db
-      .prepare('INSERT INTO book_notes (project_id, page_key, kind, x, y, w, h, image_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(projectId, pageKey, kind, Math.max(0, Math.min(x, 280)), Math.max(0, Math.min(y, 200)), w, kind === 'text' ? null : h, at.imageId ?? null).lastInsertRowid
+      .prepare('INSERT INTO book_notes (project_id, page_key, kind, x, y, w, h, image_id, style, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        projectId,
+        pageKey,
+        kind,
+        Math.max(-50, Math.min(x, 280)),
+        Math.max(-50, Math.min(y, 200)),
+        w,
+        kind === 'text' ? null : h,
+        at.imageId ?? null,
+        at.style ? JSON.stringify(cleanStyle(at.style)) : null,
+        kind === 'text' ? (at.text ?? '') : ''
+      ).lastInsertRowid
   )
   touch(db, projectId)
   return id
 }
 
-export function moveNote(db: DatabaseSync, noteId: number, x: number, y: number, w?: number, h?: number): void {
-  db.prepare('UPDATE book_notes SET x = ?, y = ?, w = coalesce(?, w), h = coalesce(?, h) WHERE id = ?').run(
+// Déplacement d'un objet inséré, éventuellement sur une autre page du même book.
+export function moveNote(db: DatabaseSync, noteId: number, x: number, y: number, w?: number, h?: number, pageKey?: string): void {
+  db.prepare('UPDATE book_notes SET x = ?, y = ?, w = coalesce(?, w), h = coalesce(?, h), page_key = coalesce(?, page_key) WHERE id = ?').run(
     Math.max(-280, Math.min(x, 290)),
     Math.max(-200, Math.min(y, 205)),
-    w === undefined ? null : Math.max(2, Math.min(w, 400)),
-    h === undefined ? null : Math.max(0.5, Math.min(h, 300)),
+    w === undefined || w === null ? null : Math.max(2, Math.min(w, 400)),
+    h === undefined || h === null ? null : Math.max(0.5, Math.min(h, 300)),
+    pageKey ?? null,
     noteId
   )
+}
+
+// Copie d'un objet inséré (copier-coller), dans ce projet (il peut venir d'un autre), sur cette page et à cet
+// endroit ; renvoie la copie.
+export function copyNote(db: DatabaseSync, projectId: number, noteId: number, pageKey: string, x: number, y: number): number | null {
+  const row = db.prepare('SELECT * FROM book_notes WHERE id = ?').get(noteId) as Row | undefined
+  if (!row) return null
+  const id = Number(
+    db
+      .prepare('INSERT INTO book_notes (project_id, page_key, kind, x, y, w, h, image_id, style, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(projectId, pageKey, row.kind as string, Math.max(-50, Math.min(x, 280)), Math.max(-50, Math.min(y, 200)), row.w as number, (row.h as number | null) ?? null, (row.image_id as number | null) ?? null, (row.style as string | null) ?? null, (row.text as string | null) ?? '')
+      .lastInsertRowid
+  )
+  touch(db, projectId)
+  return id
 }
 
 // Mise en forme d'un objet inséré (complète la précédente, ou la remplace) ; renvoie la précédente (⌘Z).

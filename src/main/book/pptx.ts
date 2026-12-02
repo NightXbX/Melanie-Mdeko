@@ -1,6 +1,6 @@
 import PptxGenJS from 'pptxgenjs'
 import { COLORS, FONT_FACES, PAGE } from './charte'
-import type { Element, Page } from '@shared/book'
+import { lineCurves, lineSpread, type Element, type Page, type ShapeName } from '@shared/book'
 import { exported } from './html'
 
 const MM_PER_INCH = 25.4
@@ -10,6 +10,19 @@ const hex = (color: string | undefined) => (color ?? COLORS.text).replace('#', '
 function position(e: { x: number; y: number; w: number; h: number }) {
   return { x: inch(e.x), y: inch(e.y), w: inch(e.w), h: inch(e.h) }
 }
+
+// Formes de PowerPoint correspondantes (dessin natif, modifiable).
+const SHAPES: Record<ShapeName, PptxGenJS.SHAPE_NAME> = {
+  roundRect: 'roundRect',
+  triangle: 'triangle',
+  diamond: 'diamond',
+  star: 'star5',
+  heart: 'heart',
+  callout: 'wedgeRoundRectCallout',
+  blockArrow: 'rightArrow'
+}
+
+const DASHES = { solid: undefined, dash: 'dash', dot: 'sysDot' } as const
 
 function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, e: Element): void {
   switch (e.type) {
@@ -24,17 +37,54 @@ function addElement(pptx: PptxGenJS, slide: PptxGenJS.Slide, e: Element): void {
         line: e.line ? { color: hex(e.line), width: e.lineWidth ?? 0.7 } : { type: 'none' }
       })
       return
-    case 'line':
-      // Trait horizontal au milieu de la boîte ; PowerPoint le tourne autour de son centre, comme le PDF.
-      slide.addShape(pptx.ShapeType.line, {
-        x: inch(e.x),
-        y: inch(e.y + e.h / 2),
-        w: inch(e.w),
-        h: 0,
-        line: { color: hex(e.line), width: e.lineWidth ?? 1.5, ...(e.arrow ? { endArrowType: 'triangle' as const } : {}) },
-        ...(e.rotate ? { rotate: e.rotate } : {})
+    case 'shape':
+      slide.addShape(SHAPES[e.shape], {
+        ...position(e),
+        fill: e.fill ? { color: hex(e.fill) } : { type: 'none' },
+        line: e.line ? { color: hex(e.line), width: e.lineWidth ?? 0.7 } : { type: 'none' },
+        ...(e.shape === 'roundRect' ? { rectRadius: inch(Math.min(e.w, e.h) * 0.1667) } : {})
       })
       return
+    case 'line': {
+      const line = {
+        color: hex(e.line),
+        width: e.lineWidth ?? 1.5,
+        ...(e.arrow ? { endArrowType: 'triangle' as const } : {}),
+        ...(e.arrowStart ? { beginArrowType: 'triangle' as const } : {}),
+        ...(e.dash && DASHES[e.dash] ? { dashType: DASHES[e.dash] } : {})
+      }
+      if (!e.path || e.path === 'straight') {
+        // Trait horizontal au milieu de la boîte ; PowerPoint le tourne autour de son centre, comme le PDF.
+        slide.addShape(pptx.ShapeType.line, { x: inch(e.x), y: inch(e.y + e.h / 2), w: inch(e.w), h: 0, line, ...(e.rotate ? { rotate: e.rotate } : {}) })
+        return
+      }
+      // Courbe ou vague : forme libre faite des mêmes courbes de Bézier que le PDF, dans une boîte centrée sur le
+      // trait (PowerPoint la tourne autour du même centre) ; les pointes sont celles de PowerPoint.
+      const pad = lineSpread(e) + 1
+      const top = e.h / 2 - pad
+      const pt = (p: [number, number]) => ({ x: inch(p[0]), y: inch(p[1] - top) })
+      const { start, parts } = lineCurves(e)
+      slide.addShape('custGeom' as PptxGenJS.SHAPE_NAME, {
+        x: inch(e.x),
+        y: inch(e.y + top),
+        w: inch(e.w),
+        h: inch(2 * pad),
+        fill: { type: 'none' },
+        line,
+        ...(e.rotate ? { rotate: e.rotate } : {}),
+        points: [
+          { ...pt(start), moveTo: true },
+          ...parts.map((p) =>
+            p.type === 'quadratic'
+              ? { ...pt(p.to), curve: { type: 'quadratic' as const, x1: pt(p.c).x, y1: pt(p.c).y } }
+              : p.type === 'cubic'
+                ? { ...pt(p.to), curve: { type: 'cubic' as const, x1: pt(p.c1).x, y1: pt(p.c1).y, x2: pt(p.c2).x, y2: pt(p.c2).y } }
+                : pt(p.to)
+          )
+        ]
+      })
+      return
+    }
     case 'text': {
       const s = e.style
       const runs = e.runs.map((r) => ({

@@ -2003,6 +2003,52 @@ img.pv {
   cursor: move;
 }
 
+/* Trait ou flèche choisi : une poignée à chaque bout, une (jaune, comme dans PowerPoint) pour la courbure. */
+.pv-end,
+.pv-bend {
+  position: absolute;
+  z-index: 2;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 0.4mm var(--accent);
+  cursor: crosshair;
+}
+
+.pv-bend {
+  background: #f5c518;
+  box-shadow: 0 0 0 0.3mm #8a6d00;
+  cursor: grab;
+}
+
+/* Objet glissé vers une autre page : il reste visible hors de sa page, la page visée s'entoure. */
+.preview-page.is-dragging {
+  z-index: 5;
+  overflow: visible;
+}
+
+.preview-page.is-drop-target {
+  box-shadow: 0 0 0 3px var(--accent), 0 2px 12px rgba(0, 0, 0, 0.12);
+}
+
+.pv-drop-hint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 4;
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.pv-drop-hint.is-bottom {
+  top: auto;
+  bottom: 10px;
+}
+
 
 
 
@@ -4717,6 +4763,36 @@ img.pv {
   height: 100%;
   opacity: 0;
   cursor: pointer;
+}
+
+/* Galerie « Formes ». */
+.pv-shape-menu {
+  width: 300px;
+}
+
+.pv-shape-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.pv-shape-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font-size: 10px;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.pv-shape-choice:hover {
+  background: var(--hover, rgba(0, 0, 0, 0.06));
 }
 
 /* Aperçu étroit (à côté des étapes du projet) : la barre d'outils passe en icônes, sur une ou deux lignes. */
