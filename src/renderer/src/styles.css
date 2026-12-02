@@ -2522,6 +2522,12 @@ img.pv {
   width: 100%;
 }
 
+.update-card button + span {
+  margin-top: -4px;
+  color: var(--text-secondary, #6e6e73);
+  text-align: center;
+}
+
 .mini-description {
   display: -webkit-box;
   -webkit-line-clamp: 3;

@@ -325,6 +325,11 @@ export interface UpdateInfo {
   sizeBytes: number
 }
 
+// Questions du processus principal à l'interface, avant de fermer l'appli.
+// save : terminer la saisie en cours (resume : noter l'écran ouvert pour s'y rouvrir après une mise à jour,
+// note : dire au retour que Mdeko a été mise à jour pendant son absence) ; can-restart : rien en cours ?
+export type AppRequest = { kind: 'save'; resume: boolean; note: boolean } | { kind: 'can-restart' }
+
 // Bilan d'un import de PDF (design book ou shopping list).
 export interface ImportSummary {
   projectId: number | null
@@ -415,6 +420,9 @@ export interface MdekoApi {
   showDatabase(): Promise<void>
   checkUpdate(): Promise<UpdateInfo | null>
   installUpdate(): Promise<void>
+  // Nouvelle version déjà trouvée (sans aller sur internet), pour une fenêtre qui s'ouvre.
+  pendingUpdate(): Promise<UpdateInfo | null>
+  onAppRequest(handler: (request: AppRequest) => unknown): () => void
   onUpdateAvailable(listener: (update: UpdateInfo) => void): () => void
   onUpdateProgress(listener: (done: number, total: number) => void): () => void
 }
@@ -461,6 +469,9 @@ export const IPC = {
   installUpdate: 'update:install',
   updateAvailable: 'update:available',
   updateProgress: 'update:progress',
+  pendingUpdate: 'update:pending',
+  appRequest: 'app:request',
+  appReply: 'app:reply',
   // Projets : un canal unique, la méthode appelée est passée en premier argument.
   projects: 'projects:call',
   ai: 'ai:call',

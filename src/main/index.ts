@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { app, BrowserWindow, dialog, nativeTheme, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, powerMonitor, session, shell } from 'electron'
 import { IPC } from '@shared/api'
 import { ensureSearchIndex } from './articles'
 import { AutoBackup, createBackup, ensureDailyBackup } from './backup'
@@ -12,10 +12,11 @@ import { registerAssistantIpc } from './assistant'
 import { registerCalendarIpc } from './calendar'
 import { registerProjectsIpc } from './projects-ipc'
 import { handleMedia, registerMediaScheme } from './media'
+import { askRenderer, trackIpcCalls } from './closing'
 import { attachContextMenu } from './context-menu'
 import { buildMenu } from './menu'
 import { resolveDataPaths, type DataPaths } from './paths'
-import { registerUpdates } from './update'
+import { registerUpdates, type Updates } from './update'
 
 const MINUTE = 60 * 1000
 const HOUR = 60 * MINUTE
@@ -23,6 +24,10 @@ const HOUR = 60 * MINUTE
 let db: DatabaseSync
 let paths: DataPaths
 let mainWindow: BrowserWindow | null = null
+let autoBackup: AutoBackup | null = null
+let updates: Updates | null = null
+let quitStep: 'open' | 'saving' | 'done' = 'open'
+let shuttingDown = false
 
 app.commandLine.appendSwitch('lang', 'fr')
 // Mélanie travaille en mode clair, quel que soit le réglage du Mac.
@@ -62,13 +67,17 @@ function start(): void {
     const row = db.prepare('SELECT rel_path FROM images WHERE sha256 = ?').get(sha) as { rel_path: string } | undefined
     return row?.rel_path ?? null
   })
+  trackIpcCalls() // avant les autres : l'appli sait quand une demande est en cours
   registerIpc(db, paths, backupNow)
   registerProjectsIpc(db, paths)
   registerAiIpc(db, paths)
   registerHomeByMeIpc(db)
   registerAssistantIpc(db, paths)
   registerCalendarIpc(db)
-  registerUpdates(db, paths)
+  updates = registerUpdates(db, () => mainWindow)
+  powerMonitor.on('shutdown', () => {
+    shuttingDown = true
+  })
   buildMenu({
     backupNow: () => backupNow(),
     openDataFolder: () => void shell.openPath(paths.home)
@@ -93,6 +102,7 @@ function openData(): void {
   setInterval(() => ensureDailyBackup(db, paths.backups), HOUR)
   // Chaque minute, une copie de la base si quelque chose a changé (l'interface affiche l'heure de la dernière).
   const auto = new AutoBackup(db, paths.backups)
+  autoBackup = auto
   auto.start()
   setInterval(() => {
     try {
@@ -151,6 +161,20 @@ function createWindow(): void {
   attachContextMenu(mainWindow)
 
   mainWindow.once('ready-to-show', () => mainWindow?.show())
+  // Bouton rouge : l'interface termine d'abord la saisie en cours (sur Mac, l'appli reste ouverte).
+  const win = mainWindow
+  let saved = false
+  win.on('close', (e) => {
+    if (saved || quitStep !== 'open') return
+    e.preventDefault()
+    void askRenderer(win, { kind: 'save', resume: false, note: false }).then(() => {
+      saved = true
+      if (!win.isDestroyed()) win.close()
+    })
+  })
+  win.on('session-end', () => {
+    shuttingDown = true
+  })
   mainWindow.on('closed', () => {
     mainWindow = null
   })
@@ -173,6 +197,32 @@ function createWindow(): void {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+// Avant de quitter (⌘Q, mise à jour, fin de session) : l'interface termine la saisie en cours (et note l'écran
+// ouvert si l'appli doit se rouvrir), puis une copie de la base, puis la mise à jour prête s'il y en a une.
+app.on('before-quit', (e) => {
+  if (quitStep === 'done' || !db) return
+  e.preventDefault()
+  if (quitStep === 'saving') return
+  quitStep = 'saving'
+  void (async () => {
+    try {
+      const install = updates?.installOnQuit(shuttingDown) ?? null
+      await askRenderer(mainWindow, { kind: 'save', resume: install === 'now' || install === 'away', note: install === 'away' })
+      try {
+        if (install) createBackup(db, paths.backups, 'avant-mise-a-jour')
+        else autoBackup?.run()
+      } catch {
+        // disque plein : les données restent dans la base, simplement sans copie de plus
+      }
+      if (install) updates?.launch(install)
+    } finally {
+      // Quoi qu'il arrive, l'appli se ferme (jamais bloquée ouverte).
+      quitStep = 'done'
+      app.quit()
+    }
+  })()
 })
 
 app.on('will-quit', () => {

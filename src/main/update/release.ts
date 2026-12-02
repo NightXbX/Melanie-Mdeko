@@ -65,9 +65,9 @@ export function availableUpdate(json: unknown, currentVersion: string, platform:
   return asset ? { version, notes: r.body ?? '', asset } : null
 }
 
-// Script qui remplace l'appli sur Mac une fois qu'elle est fermée, puis la rouvre.
-// En cas d'échec, l'ancienne version est remise en place.
-export function macSwapScript(pid: number, appPath: string, newAppPath: string): string {
+// Script qui remplace l'appli sur Mac une fois qu'elle est fermée, puis la rouvre (sauf installation en
+// quittant). En cas d'échec, l'ancienne version est remise en place.
+export function macSwapScript(pid: number, appPath: string, newAppPath: string, relaunch = true): string {
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
   const app = q(appPath)
   const old = q(`${appPath}.ancienne`)
@@ -76,9 +76,15 @@ export function macSwapScript(pid: number, appPath: string, newAppPath: string):
     `while kill -0 ${pid} 2>/dev/null; do sleep 0.5; done`,
     `rm -rf ${old}`,
     `if mv ${app} ${old} && mv ${q(newAppPath)} ${app}; then rm -rf ${old}; else [ -d ${app} ] || mv ${old} ${app}; fi`,
-    `open ${app}`,
+    ...(relaunch ? [`open ${app}`] : []),
     ''
   ].join('\n')
+}
+
+// Installation pendant une absence : une version prête, jamais tentée ainsi, personne au clavier ni à la
+// souris depuis assez longtemps, et rien en cours dans l'appli.
+export function mayInstallWhileAway(s: { readyVersion: string | null; alreadyTried: string | null; idleSeconds: number; awaySeconds: number; busy: boolean }): boolean {
+  return !!s.readyVersion && s.readyVersion !== s.alreadyTried && s.idleSeconds >= s.awaySeconds && !s.busy
 }
 
 // Message compréhensible pour une erreur de téléchargement (Chromium et Node écrivent « net::ERR_… » ou « fetch failed »).

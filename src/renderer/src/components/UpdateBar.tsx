@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { UpdateInfo } from '@shared/api'
 import { useApp } from '../app-context'
+import { takeResume } from '../lib/resume'
 
 const cleanError = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
@@ -12,7 +13,14 @@ export function UpdateBar() {
   const [progress, setProgress] = useState<number | null>(null)
 
   useEffect(() => {
-    void window.mdeko.getAppInfo().then((i) => setVersion(i.version))
+    void window.mdeko.getAppInfo().then((i) => {
+      setVersion(i.version)
+      // Rouverte après une mise à jour faite pendant son absence : un petit mot.
+      const resumed = takeResume()
+      if (resumed?.note && resumed.fromVersion !== i.version) notify(`Mdeko a été mise à jour pendant votre absence (version ${i.version}).`)
+    })
+    // Une nouvelle version déjà trouvée avant l'ouverture de cette fenêtre.
+    void window.mdeko.pendingUpdate().then((found) => found && setUpdate(found))
     const offAvailable = window.mdeko.onUpdateAvailable(setUpdate)
     const offProgress = window.mdeko.onUpdateProgress((done, total) => setProgress(Math.round((done / Math.max(total, 1)) * 100)))
     // Menu « Rechercher une mise à jour… ».
@@ -37,7 +45,7 @@ export function UpdateBar() {
     if (!update) return
     const ok = await window.mdeko.confirm(
       `Installer la version ${update.version} ?`,
-      'Mdeko va télécharger la nouvelle version, se fermer quelques secondes puis se rouvrir. Vos données sont sauvegardées avant.',
+      'Mdeko va tout enregistrer, se fermer quelques secondes puis se rouvrir au même endroit. Vos données sont sauvegardées avant.',
       'Installer'
     )
     if (!ok) return
@@ -56,9 +64,12 @@ export function UpdateBar() {
         <div className="update-card">
           <strong>Nouvelle version {update.version}</strong>
           {progress === null ? (
-            <button type="button" className="button button-primary" onClick={() => void install()}>
-              Installer
-            </button>
+            <>
+              <button type="button" className="button button-primary" onClick={() => void install()}>
+                Installer
+              </button>
+              <span>sinon en quittant Mdeko</span>
+            </>
           ) : (
             <>
               <progress value={progress} max={100} />

@@ -1,5 +1,6 @@
 import { Assistant } from './components/Assistant'
 import { useEffect, useState } from 'react'
+import { SAVE_EVENT } from './components/SaveButton'
 import { AppProvider } from './app-context'
 import { ImportSheet } from './components/ImportSheet'
 import { KindWord } from './components/KindWord'
@@ -11,16 +12,43 @@ import { CheckView } from './views/CheckView'
 import { ProjectsView } from './views/ProjectsView'
 import { ShoppingListView } from './views/ShoppingListView'
 import { TrashView } from './views/TrashView'
+import { flushEdits } from './lib/autosave'
 import { KeepAlive } from './lib/keep-alive'
+import { canRestartNow } from './lib/restart-guard'
+import { place, saveResume, takeResume } from './lib/resume'
+
+const VIEWS: View[] = ['shopping', 'projects', 'calendar', 'assistant', 'artisans', 'check', 'trash']
 
 export function App() {
-  const [view, setView] = useState<View>('shopping')
+  // Après un redémarrage pour une mise à jour : le même écran et le même projet qu'avant.
+  const [view, setView] = useState<View>(() => VIEWS.find((v) => v === takeResume()?.view) ?? 'shopping')
   const [newArticleSignal, setNewArticleSignal] = useState(0)
   const [newProjectSignal, setNewProjectSignal] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [importing, setImporting] = useState<{ path?: string } | null>(null)
-  const [openProject, setOpenProject] = useState<{ id: number } | null>(null)
+  const [openProject, setOpenProject] = useState<{ id: number } | null>(() => {
+    const id = takeResume()?.projectId
+    return id ? { id } : null
+  })
   const [openDay, setOpenDay] = useState<{ day: string; n: number } | null>(null)
+
+  useEffect(() => {
+    place.view = view
+  }, [view])
+
+  // Avant de fermer l'appli : tout enregistrer (et noter où elle en est si Mdeko doit se rouvrir) ;
+  // avant un redémarrage automatique : rien en cours ?
+  useEffect(
+    () =>
+      window.mdeko.onAppRequest(async (request) => {
+        if (request.kind === 'can-restart') return canRestartNow()
+        window.dispatchEvent(new Event(SAVE_EVENT))
+        await flushEdits()
+        if (request.resume) saveResume((await window.mdeko.getAppInfo()).version, request.note)
+        return true
+      }),
+    []
+  )
 
   // Clic sur la notification d'un rappel : le Calendrier, au jour du rendez-vous.
   useEffect(

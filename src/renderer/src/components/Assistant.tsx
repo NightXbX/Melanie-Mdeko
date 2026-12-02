@@ -3,6 +3,7 @@ import type { ChatImage, ChatMark, ChatMessageView, ChatSummary, RecordingView }
 import { useApp, useUndoHandler } from '../app-context'
 import { durationLabel, isAudio, prepareRecording } from '../lib/audio'
 import { uploadDrop } from '../lib/images'
+import { useRestartGuard } from '../lib/restart-guard'
 import { DictationButton } from './DictationButton'
 import { Icon } from './Icon'
 import { MarkupLayer, strokesToPng, type MarkupShape, type Stroke } from './project/MarkupLayer'
@@ -62,6 +63,8 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
   const [messages, setMessages] = useState<ChatMessageView[]>([])
   const [draft, setDraft] = useState<Pending>({ text: '', images: [] })
   const [busy, setBusy] = useState<string | null>(null) // « L'assistant écrit… », « Transcription… »
+  // Une question tapée mais pas envoyée, ou une réponse en cours : pas de redémarrage pour une mise à jour.
+  useRestartGuard(!!busy || !!draft.text.trim() || draft.images.length > 0)
   const [error, setError] = useState<string | null>(null)
   const [recordings, setRecordings] = useState<RecordingView[]>([])
   const [shownTranscript, setShownTranscript] = useState<RecordingView | null>(null)

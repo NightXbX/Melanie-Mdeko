@@ -15,6 +15,7 @@ import { Icon } from '../components/Icon'
 import { DuplicateSheet } from '../components/project/DuplicateSheet'
 import { ProjectEditor } from '../components/project/ProjectEditor'
 import { Toolbar } from '../components/Toolbar'
+import { place } from '../lib/resume'
 
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
 const monthLabel = (d: string | null) => (d ? `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}` : '')
@@ -60,6 +61,11 @@ export function ProjectsView({ newProjectSignal, openRequest, onImport }: Props)
   useEffect(() => {
     void window.mdeko.projects.list().then(setProjects)
   }, [dataVersion, openId])
+
+  useEffect(() => {
+    place.projectId = openId
+    if (openId === null) place.step = null
+  }, [openId])
 
   // Projet à ouvrir (par exemple juste après un import).
   useEffect(() => {

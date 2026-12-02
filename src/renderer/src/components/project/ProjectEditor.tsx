@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { BookFormat, DesignerSettings, Project } from '@shared/projects'
 import { useApp } from '../../app-context'
 import { useViewActive } from '../../lib/keep-alive'
+import { place, takeResumeStep } from '../../lib/resume'
 import { Icon } from '../Icon'
 import { BookPreview } from './BookPreview'
 import { NeedsSection } from './NeedsSection'
@@ -12,7 +13,8 @@ import { Slideshow } from './Slideshow'
 import { TrendSection } from './TrendSection'
 import { ArtisansSection, ClientSection, PaintsSection, ReportSection, TextsSection, WishesSection } from './sections'
 
-type Step = 'assistant' | 'client' | 'trend' | 'wishes' | 'report' | 'renders' | 'needs' | 'paints' | 'artisans' | 'texts' | 'send'
+const STEPS = ['assistant', 'client', 'trend', 'wishes', 'report', 'renders', 'needs', 'paints', 'artisans', 'texts', 'send'] as const
+type Step = (typeof STEPS)[number]
 
 export interface SectionProps {
   project: Project
@@ -24,7 +26,14 @@ export function ProjectEditor({ projectId, onClose, onOpenProject }: { projectId
   const { notify, dataVersion } = useApp()
   const [project, setProject] = useState<Project | null>(null)
   const [settings, setSettings] = useState<DesignerSettings | null>(null)
-  const [step, setStep] = useState<Step>('client')
+  // Après un redémarrage pour une mise à jour : la même étape qu'avant.
+  const [step, setStep] = useState<Step>(() => {
+    const resumed = takeResumeStep(projectId)
+    return STEPS.find((s) => s === resumed) ?? 'client'
+  })
+  useEffect(() => {
+    place.step = step
+  }, [step])
   const [preview, setPreview] = useState(false)
   const [previewOnly, setPreviewOnly] = useState(false)
   const [busy, setBusy] = useState(false)

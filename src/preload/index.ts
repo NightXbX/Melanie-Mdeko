@@ -1,7 +1,7 @@
 import { ASSISTANT_METHODS, type AssistantApi } from '@shared/assistant'
 import { CALENDAR_METHODS, type CalendarApi } from '@shared/calendar'
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import { AI_METHODS, HOMEBYME_METHODS, IPC, PROJECT_METHODS, type AiApi, type HomeByMeApi, type LinkCheckProgress, type MdekoApi, type MenuCommand, type ProjectsApi, type UpdateInfo } from '@shared/api'
+import { AI_METHODS, HOMEBYME_METHODS, IPC, PROJECT_METHODS, type AiApi, type AppRequest, type HomeByMeApi, type LinkCheckProgress, type MdekoApi, type MenuCommand, type ProjectsApi, type UpdateInfo } from '@shared/api'
 
 const projects = Object.fromEntries(
   PROJECT_METHODS.map((method) => [method, (...args: unknown[]) => ipcRenderer.invoke(IPC.projects, method, ...args)])
@@ -98,6 +98,20 @@ const api: MdekoApi = {
   showDatabase: () => ipcRenderer.invoke(IPC.showDatabase),
   checkUpdate: () => ipcRenderer.invoke(IPC.checkUpdate),
   installUpdate: () => ipcRenderer.invoke(IPC.installUpdate),
+  pendingUpdate: () => ipcRenderer.invoke(IPC.pendingUpdate),
+  onAppRequest: (handler) => {
+    const listener = async (_e: IpcRendererEvent, id: number, request: AppRequest) => {
+      let value: unknown = null
+      try {
+        value = await handler(request)
+      } catch {
+        // une réponse quand même : le processus principal n'attend pas pour rien
+      }
+      ipcRenderer.send(IPC.appReply, id, value)
+    }
+    ipcRenderer.on(IPC.appRequest, listener)
+    return () => ipcRenderer.removeListener(IPC.appRequest, listener)
+  },
   onUpdateAvailable: (listener) => {
     const handler = (_e: IpcRendererEvent, update: UpdateInfo) => listener(update)
     ipcRenderer.on(IPC.updateAvailable, handler)

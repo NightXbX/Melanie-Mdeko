@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { prepareRecording, wav } from '../lib/audio'
 import { downsample, SpeechSegmenter } from '../lib/live-dictation'
+import { useRestartGuard } from '../lib/restart-guard'
 import { Icon } from './Icon'
 
 // Dictée au micro : un clic pour parler, un clic pour finir. Le texte s'écrit pendant qu'elle parle (chaque bout
@@ -23,6 +24,7 @@ interface Props {
 export function DictationButton(props: Props) {
   const [state, setState] = useState<State>({ step: 'idle' })
   const [level, setLevel] = useState(0)
+  useRestartGuard(state.step !== 'idle')
   const recorder = useRef<MediaRecorder | null>(null)
   const cleanup = useRef<() => void>(() => {})
   const cancelled = useRef(false)

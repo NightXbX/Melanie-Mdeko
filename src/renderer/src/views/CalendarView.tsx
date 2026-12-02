@@ -5,6 +5,7 @@ import { useApp, useUndoHandler } from '../app-context'
 import { CalendarSheet, EventInspector, PhoneSheet, SubscribeSheet } from '../components/calendar/CalendarPanels'
 import { DictationButton } from '../components/DictationButton'
 import { Icon } from '../components/Icon'
+import { useRestartGuard } from '../lib/restart-guard'
 
 // Calendrier façon Calendrier d'Apple : jour, semaine, mois ; glisser pour créer, déplacer ou allonger un
 // rendez-vous ; panneau de droite pour le modifier (tout s'enregistre au fil de la saisie, ⌘Z annule).
@@ -443,6 +444,7 @@ function QuickAdd({ onDone }: { onDone(ids: number[]): void }) {
   const [busy, setBusy] = useState(false)
   const [reply, setReply] = useState<{ text: string; error: boolean } | null>(null)
   const beforeDictation = useRef<string | null>(null) // texte du champ avant la dictée (remis si elle est annulée)
+  useRestartGuard(busy || !!text.trim()) // un rendez-vous tapé mais pas encore ajouté
   const submit = async (value = text) => {
     if (!value.trim() || busy) return
     setBusy(true)
