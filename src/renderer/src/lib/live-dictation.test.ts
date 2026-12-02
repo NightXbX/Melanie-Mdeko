@@ -29,14 +29,25 @@ describe('dictée en direct', () => {
       ['quiet', 2]
     ])
     expect(segments).toHaveLength(2)
-    // Le long silence du début n'est pas envoyé.
-    expect(segments[0]).toBeLessThan(3.2)
+    // Le long silence du début n'est pas envoyé (seulement 0,3 s avant la parole, et la pause de fin).
+    expect(segments[0]).toBeLessThan(3.4)
+  })
+
+  it('n’envoie pas un bruit trop court (« euh »), le garde avec la phrase suivante', () => {
+    const { segments } = run([
+      ['voice', 0.5],
+      ['quiet', 1.5],
+      ['voice', 2],
+      ['quiet', 1.5]
+    ])
+    expect(segments).toHaveLength(1)
+    expect(segments[0]).toBeGreaterThan(4)
   })
 
   it('coupe une longue phrase sans pause', () => {
-    const { segments } = run([['voice', 20]])
+    const { segments } = run([['voice', 25]])
     expect(segments).toHaveLength(1)
-    expect(segments[0]).toBeLessThanOrEqual(15.1)
+    expect(segments[0]).toBeLessThanOrEqual(20.1)
   })
 
   it('envoie le dernier bout à la fin, rien si silence', () => {

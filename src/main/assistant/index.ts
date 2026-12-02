@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { BrowserWindow, ipcMain, systemPreferences } from 'electron'
 import { IPC } from '@shared/api'
 import { ASSISTANT_METHODS, type AssistantApi, type ChatMark, type ChatMessageView, type ChatSummary, type RecordingView } from '@shared/assistant'
+import { cleanDictation, DICTATION_ASK, DICTATION_SYSTEM, plausibleSpeech, wavSeconds } from '@shared/dictation'
 import { cleanMarkdown } from '@shared/markdown'
 import { aiImages, fetchJson, requireOpenRouterKey } from '../ai'
 import imageInstructions from '../ai/instructions-v3.txt?raw'
@@ -26,14 +27,6 @@ const IMAGE_WIDTH = 1536
 const EDIT_WIDTH = 2048 // image retouchée et sa copie annotée
 const TIMEOUT = 5 * 60 * 1000
 const CHAT_ESTIMATE_CENTS = 3
-
-// Consigne de la dictée : le texte tel qu'elle l'aurait tapé.
-const DICTATION_PROMPT =
-  'Voici un message dicté à voix haute par une décoratrice d’intérieur, pour son assistant ou son agenda. ' +
-  'Écris-le tel qu’elle l’aurait tapé : en français, ponctué, avec majuscules et chiffres (dates, heures, prix, cotes). ' +
-  'Retire les hésitations (« euh », « bah »), les faux départs et les répétitions ; si elle se reprend (« non, plutôt jeudi »), garde seulement sa version finale. ' +
-  'Corrige un mot visiblement mal prononcé d’après le contexte (décoration, mobilier, matériaux, couleurs, noms de marques). ' +
-  'Ne réponds pas à la demande et n’ajoute rien : renvoie seulement le texte. Si l’extrait est silencieux, ne renvoie rien.'
 
 const TOOLS: ChatTool[] = [
   {
@@ -163,14 +156,17 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
     else db.prepare('UPDATE projects SET ai_memory = ? WHERE id = ?').run(text.trim() || null, projectId)
   }
 
-  // Un extrait de son (WAV) et sa consigne → le texte entendu.
-  const listen = (key: string, model: string, prompt: string, chunk: Uint8Array, signal: AbortSignal) =>
+  // Un extrait de son (WAV) et sa consigne → le texte entendu. La dictée passe ses règles en consigne système
+  // (le modèle les recopie moins) et demande une réponse sans fantaisie (température 0).
+  const listen = (key: string, model: string, prompt: string, chunk: Uint8Array, signal: AbortSignal, system?: string) =>
     chatCompletion(
       key,
       fetchJson,
       {
         model,
+        ...(system ? { temperature: 0 } : {}),
         messages: [
+          ...(system ? [{ role: 'system' as const, content: system }] : []),
           {
             role: 'user',
             content: [
@@ -460,9 +456,9 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
           used = model
           return Promise.all(
             chunks.map(async (chunk) => {
-              const out = await listen(key, model, DICTATION_PROMPT, chunk, AbortSignal.timeout(120_000))
+              const out = await listen(key, model, DICTATION_ASK, chunk, AbortSignal.timeout(120_000), DICTATION_SYSTEM)
               cost += out.costCents
-              return out.text.trim()
+              return cleanDictation(out.text)
             })
           )
         })
@@ -473,21 +469,21 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
         recordUsage(db, 'transcription', used, cost)
       }
     },
-    // Dictée en direct : chaque bout de phrase (entre deux pauses) s'écrit pendant qu'elle parle.
-    dictatePart: async (chunk, before) => {
+    // Dictée en direct : chaque bout de phrase (entre deux pauses) s'écrit pendant qu'elle parle. Chaque bout est
+    // écouté seul (sans le texte déjà écrit, que le modèle avait tendance à recopier) ; un texte bien trop long
+    // pour la durée du bout est inventé et jeté.
+    dictatePart: async (chunk) => {
       const key = requireOpenRouterKey(db)
       checkCap(db, 0.05)
       let cost = 0
       let used = ''
       try {
-        const context = before.trim()
-          ? ` Ceci est la suite d’une dictée en cours ; ce qui précède est déjà écrit : « ${before.trim().slice(-300)} ». Écris seulement la suite, sans répéter ce qui précède.`
-          : ''
         return await withAudioModel(key, async (model) => {
           used = model
-          const out = await listen(key, model, DICTATION_PROMPT + context, chunk, AbortSignal.timeout(30_000))
+          const out = await listen(key, model, DICTATION_ASK, chunk, AbortSignal.timeout(30_000), DICTATION_SYSTEM)
           cost += out.costCents
-          return out.text.trim()
+          const text = cleanDictation(out.text)
+          return plausibleSpeech(text, wavSeconds(chunk)) ? text : ''
         })
       } finally {
         recordUsage(db, 'transcription', used, cost)

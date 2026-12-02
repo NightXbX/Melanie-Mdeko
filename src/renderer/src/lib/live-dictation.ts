@@ -18,11 +18,12 @@ export function downsample(input: Float32Array, fromRate: number): Float32Array 
   return out
 }
 
-const PAUSE_S = 0.7 // pause qui termine un bout de phrase
-const SHORT_PAUSE_S = 0.25 // suffit au-delà de LONG_S
-const LONG_S = 8
-const MAX_S = 15
-const MIN_SPEECH_S = 0.3
+// Des bouts assez longs (une phrase ou deux) : sur un extrait trop court, le modèle d'écoute devine ou invente.
+const PAUSE_S = 0.9 // pause qui termine un bout de phrase
+const SHORT_PAUSE_S = 0.35 // suffit au-delà de LONG_S
+const LONG_S = 10
+const MAX_S = 20
+const MIN_SPEECH_S = 1.2
 const LEAD_S = 0.3 // silence gardé avant la parole
 
 // Découpe le son en bouts de phrase. La parole est repérée par son niveau, comparé au bruit de fond de la pièce.
@@ -59,11 +60,13 @@ export class SpeechSegmenter {
     }
     const total = this.length / LIVE_RATE
     if (this.speech >= MIN_SPEECH_S && (this.silence >= PAUSE_S || (total >= LONG_S && this.silence >= SHORT_PAUSE_S) || total >= MAX_S)) this.emit()
+    // Un mot court puis un long silence : il part quand même, au lieu d'attendre la phrase suivante.
+    else if (total >= MAX_S) this.flush()
   }
 
   // Fin de la dictée : le dernier bout part s'il contient de la parole.
   flush(): void {
-    if (this.speech >= MIN_SPEECH_S / 2) this.emit()
+    if (this.speech >= 0.4) this.emit()
     else this.reset()
   }
 

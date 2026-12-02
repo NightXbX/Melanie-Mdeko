@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { prepareRecording, wav } from '../lib/audio'
+import { finalDictation } from '@shared/dictation'
 import { downsample, SpeechSegmenter } from '../lib/live-dictation'
 import { useRestartGuard } from '../lib/restart-guard'
 import { Icon } from './Icon'
@@ -77,24 +78,24 @@ export function DictationButton(props: Props) {
     }
     tick()
 
-    // Texte en direct : chaque bout de phrase part à l'écoute dès qu'elle marque une pause.
+    // Texte en direct : chaque bout de phrase part à l'écoute dès qu'elle marque une pause, et s'écrit à sa
+    // place (dans l'ordre où elle l'a dit, même si les réponses arrivent dans le désordre). Un bout raté laisse
+    // un trou que la relecture finale comblera ; le direct continue.
     const pieces: string[] = []
     const pending: Promise<void>[] = []
-    let liveBroken = false
+    let missed = 0
     let finished = false
     const liveText = () => pieces.filter(Boolean).join(' ')
     const segmenter = new SpeechSegmenter((segment) => {
-      if (liveBroken) return
       const i = pieces.push('') - 1
       pending.push(
         window.mdeko.assistant
-          .dictatePart(wav(segment), liveText())
+          .dictatePart(wav(segment))
           .then((text) => {
             pieces[i] = text.trim()
             if (!finished && !cancelled.current) latest.current.onLive?.(liveText())
           })
-          // Le texte final (relu à la fin) dira ce qui ne va pas : ici, on arrête seulement le direct.
-          .catch(() => void (liveBroken = true))
+          .catch(() => void missed++)
       )
     })
     // ScriptProcessor : simple et suffisant pour lire le son au fil de l'eau (rien n'est rejoué : gain nul).
@@ -147,7 +148,7 @@ export function DictationButton(props: Props) {
         // Relecture de tout l'enregistrement ; si elle échoue, le texte écrit en direct reste.
         const [final] = await Promise.allSettled([window.mdeko.assistant.dictate(sound.chunks, sound.durationS), Promise.all(pending)])
         finished = true
-        const text = final.status === 'fulfilled' && final.value.trim() ? final.value.trim() : liveText()
+        const text = finalDictation(final.status === 'fulfilled' ? final.value.trim() : '', liveText(), missed === 0)
         if (text) latest.current.onText(text)
         else {
           latest.current.onLive?.(null)

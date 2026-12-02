@@ -131,7 +131,7 @@ export interface ChatResult {
 export async function chatCompletion(
   apiKey: string,
   fetch: Fetch,
-  request: { model: string; messages: ChatMessage[]; tools?: ChatTool[]; json?: boolean },
+  request: { model: string; messages: ChatMessage[]; tools?: ChatTool[]; json?: boolean; temperature?: number },
   signal?: AbortSignal
 ): Promise<ChatResult> {
   const res = await fetch(`${API}/chat/completions`, {
@@ -142,6 +142,7 @@ export async function chatCompletion(
       messages: request.messages,
       ...(request.tools?.length ? { tools: request.tools } : {}),
       ...(request.json ? { response_format: { type: 'json_object' } } : {}),
+      ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
       usage: { include: true }
     }),
     signal

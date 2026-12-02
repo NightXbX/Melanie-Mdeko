@@ -63,8 +63,8 @@ export interface AssistantApi {
   // Dictée au micro : autorisation du Mac, puis le son (morceaux WAV 16 kHz) → texte propre.
   microphoneAccess(): Promise<boolean>
   dictate(chunks: Uint8Array[], durationS: number): Promise<string>
-  // Dictée en direct : un bout de phrase (WAV 16 kHz) et le texte déjà écrit → la suite du texte.
-  dictatePart(chunk: Uint8Array, before: string): Promise<string>
+  // Dictée en direct : un bout de phrase (WAV 16 kHz) → son texte (vide si rien d'audible ou de fiable).
+  dictatePart(chunk: Uint8Array): Promise<string>
   memory(projectId: number | null): Promise<string>
   saveMemory(projectId: number | null, text: string): Promise<void>
   recordings(projectId: number): Promise<RecordingView[]>
