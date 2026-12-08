@@ -12,6 +12,8 @@ import { CheckView } from './views/CheckView'
 import { ProjectsView } from './views/ProjectsView'
 import { ShoppingListView } from './views/ShoppingListView'
 import { TrashView } from './views/TrashView'
+import { markReleasesSeen, pendingReleases, WhatsNew, WHATS_NEW_EVENT } from './components/WhatsNew'
+import { RELEASES, type Release } from '@shared/whats-new'
 import { flushEdits } from './lib/autosave'
 import { KeepAlive } from './lib/keep-alive'
 import { canRestartNow } from './lib/restart-guard'
@@ -31,6 +33,21 @@ export function App() {
     return id ? { id } : null
   })
   const [openDay, setOpenDay] = useState<{ day: string; n: number } | null>(null)
+  // Nouveautés : à la première ouverture après une mise à jour, puis sur demande (menu Aide, numéro de version).
+  const [whatsNew, setWhatsNew] = useState<Release[] | null>(() => {
+    const pending = pendingReleases()
+    return pending.length ? pending : null
+  })
+  const showWhatsNew = () => setWhatsNew(RELEASES.slice(0, 3))
+  const closeWhatsNew = () => {
+    markReleasesSeen()
+    setWhatsNew(null)
+  }
+
+  useEffect(() => {
+    window.addEventListener(WHATS_NEW_EVENT, showWhatsNew)
+    return () => window.removeEventListener(WHATS_NEW_EVENT, showWhatsNew)
+  }, [])
 
   useEffect(() => {
     place.view = view
@@ -74,6 +91,8 @@ export function App() {
           setSettingsOpen(true)
         } else if (command === 'import') {
           setImporting({})
+        } else if (command === 'whats-new') {
+          showWhatsNew()
         }
       }),
     []
@@ -105,7 +124,19 @@ export function App() {
           {view === 'trash' && <TrashView />}
         </main>
       </div>
-      <KindWord />
+      {whatsNew ? (
+        <WhatsNew
+          releases={whatsNew}
+          onClose={closeWhatsNew}
+          onGo={(target) => {
+            closeWhatsNew()
+            if (target === 'settings') setSettingsOpen(true)
+            else setView(target)
+          }}
+        />
+      ) : (
+        <KindWord />
+      )}
       {settingsOpen && <SettingsSheet onClose={() => setSettingsOpen(false)} />}
       {importing && (
         <ImportSheet

@@ -333,7 +333,7 @@ export interface UndoResult {
   articleId: number
 }
 
-export type MenuCommand = 'undo' | 'save' | 'new-article' | 'new-project' | 'settings' | 'import' | 'check-update'
+export type MenuCommand = 'undo' | 'save' | 'new-article' | 'new-project' | 'settings' | 'import' | 'check-update' | 'whats-new'
 
 // Nouvelle version publiée sur GitHub.
 export interface UpdateInfo {

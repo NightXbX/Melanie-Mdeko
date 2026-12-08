@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { UpdateInfo } from '@shared/api'
 import { useApp } from '../app-context'
 import { takeResume } from '../lib/resume'
+import { WHATS_NEW_EVENT } from './WhatsNew'
 
 const cleanError = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
@@ -78,7 +79,11 @@ export function UpdateBar() {
           )}
         </div>
       )}
-      {version && <span className="update-version">Version {version}</span>}
+      {version && (
+        <button type="button" className="update-version" onClick={() => window.dispatchEvent(new Event(WHATS_NEW_EVENT))}>
+          Version {version} · Nouveautés
+        </button>
+      )}
     </div>
   )
 }

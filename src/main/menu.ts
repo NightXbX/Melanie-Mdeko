@@ -98,6 +98,7 @@ export function buildMenu(actions: MenuActions): void {
       label: 'Aide',
       role: 'help',
       submenu: [
+        { label: 'Nouveautés de Mdeko…', click: () => send('whats-new') },
         ...(isMac ? [] : [{ label: 'Rechercher une mise à jour…', click: () => send('check-update') }]),
         { label: 'Signaler un problème ou une idée…', enabled: false }
       ]
