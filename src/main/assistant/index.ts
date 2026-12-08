@@ -11,7 +11,7 @@ import imageInstructions from '../ai/instructions-v3.txt?raw'
 import { chatCompletion, listChatModels, OpenRouterError, openRouterProvider, replacementAudioModel, type ChatContent, type ChatMessage, type ChatTool } from '../ai/openrouter'
 import { applyFoundPrice, checkPrices, PRICE_CHECK_ESTIMATE_CENTS, priceCheckTargets } from '../ai/prices'
 import { AUDIO_FALLBACK_MODELS, checkCap, checkModel, estimateCents, getAiSettings, pickModel, recordUsage, saveAiSettings } from '../ai/versions'
-import { readPageHtml } from '../ipc'
+import { capturePage, readPageHtml } from '../ipc'
 import { bookData } from '../book/data'
 import { mediaUrl } from '../media-urls'
 import type { DataPaths } from '../paths'
@@ -588,7 +588,17 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
       priceCheck = new AbortController()
       try {
         const sender = BrowserWindow.getAllWindows()[0]?.webContents
-        return await checkPrices(db, key, checkModel(db), fetchJson, scope, readPageHtml, (p) => sender && !sender.isDestroyed() && sender.send(IPC.priceProgress, p), priceCheck.signal)
+        return await checkPrices(
+          db,
+          key,
+          checkModel(db),
+          fetchJson,
+          scope,
+          readPageHtml,
+          (p) => sender && !sender.isDestroyed() && sender.send(IPC.priceProgress, p),
+          priceCheck.signal,
+          { capture: capturePage, captureModel: getAiSettings(db).chatModel }
+        )
       } finally {
         priceCheck = null
       }

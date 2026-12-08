@@ -6,7 +6,9 @@ import {
   addNeed,
   adjustElement,
   deletePaint,
+  duplicateNeed,
   duplicateProject,
+  setNeedQuantity,
   normalizeHex,
   removeMarker,
   replaceRenderImage,
@@ -119,6 +121,29 @@ describe('besoins', () => {
     expect(project.needs.map((n) => n.roomId)).toEqual([salon, salon])
     setRooms(db, id, ['Chambre'])
     expect(getProject(db, id)!.needs.find((n) => n.id === need)?.roomId).toBeNull()
+  })
+
+  it('duplique un besoin dans une autre pièce, ou juste à côté dans la même pièce', () => {
+    const id = createProject(db, '', 'Durand')
+    setRooms(db, id, ['Salon', 'Chambre'])
+    const [salon, chambre] = getProject(db, id)!.rooms.map((r) => r.id)
+    const need = addNeed(db, id, 1, salon)
+    const after = addNeed(db, id, 6, salon)
+    setNeedQuantity(db, need, 2)
+    db.exec("INSERT INTO images (id, rel_path) VALUES (1, 'a.jpg')")
+    setNeedImages(db, need, [1])
+    const original = getProject(db, id)!.needs.find((n) => n.id === need)!
+
+    const copy = duplicateNeed(db, need, chambre)
+    const copied = getProject(db, id)!.needs.find((n) => n.id === copy)!
+    expect(copied.roomId).toBe(chambre)
+    expect(copied.choice?.id).toBe(original.choice?.id)
+    expect(copied.alternatives.map((a) => a.id)).toEqual(original.alternatives.map((a) => a.id))
+    expect(copied.quantity).toBe(2)
+    expect(db.prepare('SELECT image_id FROM need_images WHERE need_id = ?').all(copy)).toEqual([{ image_id: 1 }])
+
+    const twin = duplicateNeed(db, need, salon)
+    expect(getProject(db, id)!.needs.map((n) => n.id)).toEqual([need, twin, after, copy])
   })
 
   it('échange « Mon choix » avec une alternative', () => {

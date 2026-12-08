@@ -410,6 +410,39 @@ export function setNeedQuantity(db: DatabaseSync, needId: number, quantity: numb
   db.prepare('UPDATE needs SET quantity = ? WHERE id = ?').run(Math.max(1, Math.min(999, Math.round(quantity) || 1)), needId)
 }
 
+// Copie d'un besoin (choix, propositions, photos du book, titre, quantité), pour le même article dans une autre
+// pièce : juste après l'original dans la même pièce, sinon en fin de liste. Renvoie l'identifiant de la copie.
+export function duplicateNeed(db: DatabaseSync, needId: number, roomId: number | null): number {
+  const need = db.prepare('SELECT project_id, room_id, sort FROM needs WHERE id = ?').get(needId) as
+    | { project_id: number; room_id: number | null; sort: number }
+    | undefined
+  if (!need) throw new Error('Cet article n’est plus dans le projet.')
+  const room = roomId === null ? null : (db.prepare('SELECT id FROM rooms WHERE id = ? AND project_id = ?').get(roomId, need.project_id) as { id: number } | undefined)?.id ?? null
+  db.exec('BEGIN')
+  try {
+    let sort: number
+    if (room === need.room_id) {
+      db.prepare('UPDATE needs SET sort = sort + 1 WHERE project_id = ? AND sort > ?').run(need.project_id, need.sort)
+      sort = need.sort + 1
+    } else {
+      sort = (db.prepare('SELECT coalesce(max(sort), -1) + 1 AS n FROM needs WHERE project_id = ?').get(need.project_id) as { n: number }).n
+    }
+    const copy = Number(
+      db
+        .prepare('INSERT INTO needs (project_id, category_id, room_id, label, quantity, sort) SELECT project_id, category_id, ?, label, quantity, ? FROM needs WHERE id = ?')
+        .run(room, sort, needId).lastInsertRowid
+    )
+    db.prepare('INSERT INTO need_articles (need_id, article_id, role, auto_suggested, sort) SELECT ?, article_id, role, auto_suggested, sort FROM need_articles WHERE need_id = ?').run(copy, needId)
+    db.prepare('INSERT INTO need_images (need_id, image_id, sort) SELECT ?, image_id, sort FROM need_images WHERE need_id = ?').run(copy, needId)
+    touch(db, need.project_id)
+    db.exec('COMMIT')
+    return copy
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+}
+
 export function removeNeed(db: DatabaseSync, needId: number): void {
   db.prepare('DELETE FROM needs WHERE id = ?').run(needId)
 }

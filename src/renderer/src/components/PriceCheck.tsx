@@ -14,11 +14,14 @@ const price = (cents: number | null, kind: string | null) =>
   cents === null && kind !== 'on_quote' ? '—' : formatPrice({ cents, kind: (kind ?? 'fixed') as Price['kind'], text: null })
 
 const STATUS: Record<PriceCheckRow['status'], string> = {
-  found: 'Prix différent',
+  found: 'Nouveau prix',
   unavailable: 'Plus vendu',
   not_product: 'Page du produit disparue',
   unknown: 'Prix introuvable : à vérifier à la main'
 }
+
+// Libellé d'une ligne : un nouveau prix est « sûr » quand deux lectures indépendantes le donnent.
+const statusOf = (r: PriceCheckRow) => (r.status === 'found' && r.confidence === 'check' ? 'Prix à confirmer sur la page' : STATUS[r.status])
 
 interface Props {
   onEdit(articleId: number): void
@@ -77,7 +80,8 @@ export function PriceCheck({ onEdit, request, onTrash, onRemoveFromProjects, onV
     refresh()
   }
 
-  const toApply = (rows ?? []).filter((r) => r.status === 'found' && !applied.has(r.articleId))
+  // « Appliquer tout » ne prend que les prix sûrs ; ceux à confirmer s'appliquent un par un, après un coup d'œil.
+  const toApply = (rows ?? []).filter((r) => r.status === 'found' && r.confidence === 'sure' && !applied.has(r.articleId))
 
   return (
     <section className="check-links check-prices">
@@ -85,8 +89,9 @@ export function PriceCheck({ onEdit, request, onTrash, onRemoveFromProjects, onV
         <div>
           <h3>Prix des produits (avec l’IA)</h3>
           <p>
-            L’assistant lit la page de chaque produit et compare le prix affiché à celui de la fiche. Les écarts vous sont proposés :
-            vous choisissez ceux à appliquer (l’ancien prix reste dans l’historique).
+            Pour chaque produit, le prix déclaré par le site et la lecture de la page par l’assistant sont comparés ; en cas de désaccord,
+            l’assistant regarde une capture de la page. Un prix lu deux fois est « sûr » ; les autres sont à confirmer sur la page.
+            Rien n’est changé sans vous (l’ancien prix reste dans l’historique).
           </p>
         </div>
         {progress ? (
@@ -116,21 +121,24 @@ export function PriceCheck({ onEdit, request, onTrash, onRemoveFromProjects, onV
         <div className="price-rows">
           {toApply.length > 1 && (
             <button type="button" className="button button-primary price-apply-all" onClick={() => void apply(toApply)}>
-              Appliquer les {toApply.length} nouveaux prix
+              Appliquer les {toApply.length} prix sûrs
             </button>
           )}
           {rows.filter((r) => !dismissed.has(r.articleId)).map((r) => (
-            <div key={r.articleId} className={`price-row is-${r.status}`}>
+            <div key={r.articleId} className={`price-row is-${r.status}${r.status === 'found' ? ` is-${r.confidence}` : ''}`}>
               <button type="button" className="price-row-name" onClick={() => onEdit(r.articleId)}>
                 <strong>{r.name}</strong>
                 {r.supplier && <span> · {r.supplier}</span>}
               </button>
-              <span className="price-row-status">{STATUS[r.status]}</span>
+              <span className="price-row-status">{statusOf(r)}</span>
               <span className="price-row-prices">
                 {price(r.currentCents, r.currentKind)}
                 {r.status === 'found' && <> → <strong>{price(r.foundCents, r.foundKind)}</strong></>}
               </span>
-              <span className="price-row-note">{r.note}</span>
+              <span className="price-row-note">
+                {r.readings.length > 0 && <span className="price-row-readings">{r.readings.join(' · ')}</span>}
+                {r.note}
+              </span>
               <span className="price-row-actions">
                 <button type="button" className="button button-plain" onClick={() => void window.mdeko.openExternal(r.url)}>
                   Voir la page

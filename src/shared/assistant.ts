@@ -112,5 +112,8 @@ export interface PriceCheckRow {
   // found : prix lu (différent de celui de la fiche) ; unavailable : plus vendu ; not_product : la page n'est
   // plus celle du produit ; unknown : prix introuvable, à vérifier à la main.
   status: 'found' | 'unavailable' | 'not_product' | 'unknown'
+  // sure : deux lectures indépendantes donnent ce prix ; check : à vérifier sur la page.
+  confidence: 'sure' | 'check'
+  readings: string[] // ce que chaque lecture a trouvé (« Données du site : 79,00 € »…)
   note: string
 }

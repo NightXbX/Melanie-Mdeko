@@ -119,6 +119,8 @@ export interface ProjectsApi {
   setNeedAlternatives(needId: number, articleIds: number[]): Promise<void>
   setNeedImages(needId: number, imageIds: number[]): Promise<void>
   removeNeed(needId: number): Promise<void>
+  // Copie du besoin dans cette pièce (null : sans pièce) ; renvoie l'identifiant de la copie.
+  duplicateNeed(needId: number, roomId: number | null): Promise<number>
   setNeedQuantity(needId: number, quantity: number): Promise<void>
   setTrendImages(id: number, imageIds: number[]): Promise<void>
   listInspirationImages(): Promise<{ id: number; url: string; title: string }[]>
@@ -421,6 +423,8 @@ export interface MdekoApi {
   emptyTrash(): Promise<{ deleted: number; keptInProjects: number }>
   undo(): Promise<UndoResult | null>
   confirm(message: string, detail: string, action: string): Promise<boolean>
+  // Menu du Mac sous le pointeur (clic droit) ; renvoie l'`id` de l'élément choisi, null si fermé sans choix.
+  popupMenu(items: MenuChoice[]): Promise<string | null>
   onMenu(listener: (command: MenuCommand) => void): () => void
   importPdf(path?: string): Promise<ImportSummary | null>
   onImportProgress(listener: (page: number, total: number) => void): () => void
@@ -440,6 +444,15 @@ export interface MdekoApi {
   onAppRequest(handler: (request: AppRequest) => unknown): () => void
   onUpdateAvailable(listener: (update: UpdateInfo) => void): () => void
   onUpdateProgress(listener: (done: number, total: number) => void): () => void
+}
+
+// Élément d'un menu du Mac ouvert par l'interface : un choix (id), un sous-menu, ou un séparateur.
+export interface MenuChoice {
+  label?: string
+  id?: string
+  enabled?: boolean
+  submenu?: MenuChoice[]
+  separator?: boolean
 }
 
 export const IPC = {
@@ -470,6 +483,7 @@ export const IPC = {
   emptyTrash: 'articles:empty-trash',
   undo: 'app:undo',
   confirm: 'app:confirm',
+  popupMenu: 'app:popup-menu',
   menu: 'menu:command',
   importPdf: 'import:pdf',
   importProgress: 'import:progress',
@@ -499,7 +513,7 @@ export const IPC = {
 
 export const PROJECT_METHODS = [
   'list', 'create', 'get', 'update', 'duplicate', 'trash', 'restore', 'setRooms', 'addRenders', 'updateRender', 'removeRender',
-  'reorder', 'addNeed', 'setNeedRoom', 'setNeedChoice', 'setNeedAlternatives', 'setNeedImages', 'removeNeed', 'setNeedQuantity', 'setTrendImages', 'listInspirationImages', 'listPaints', 'createPaint',
+  'reorder', 'addNeed', 'setNeedRoom', 'setNeedChoice', 'setNeedAlternatives', 'setNeedImages', 'removeNeed', 'duplicateNeed', 'setNeedQuantity', 'setTrendImages', 'listInspirationImages', 'listPaints', 'createPaint',
   'updatePaint', 'deletePaint', 'countPaintProjects', 'updatePaintBrand', 'replaceRenderImage', 'cropRender', 'addMarker', 'moveMarker', 'removeMarker',
   'listArtisans', 'saveArtisan', 'setLinks', 'getSettings', 'saveSettings', 'pages', 'editText', 'addNote', 'moveNote', 'copyNote', 'addObject', 'styleNote', 'restoreNote', 'restoreAdjustment',
   'deleteNote', 'adjust', 'resetPage', 'setPageHidden', 'export', 'prepareMail', 'openFolder'

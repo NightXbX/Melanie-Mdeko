@@ -68,6 +68,7 @@ const api: MdekoApi = {
   emptyTrash: () => ipcRenderer.invoke(IPC.emptyTrash),
   undo: () => ipcRenderer.invoke(IPC.undo),
   confirm: (message, detail, action) => ipcRenderer.invoke(IPC.confirm, message, detail, action),
+  popupMenu: (items) => ipcRenderer.invoke(IPC.popupMenu, items),
   onMenu: (listener) => {
     const handler = (_e: IpcRendererEvent, command: MenuCommand) => listener(command)
     ipcRenderer.on(IPC.menu, handler)

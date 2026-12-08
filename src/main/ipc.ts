@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
-import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, shell, type MenuItemConstructorOptions } from 'electron'
 import {
   IPC,
   type AppInfo,
@@ -11,6 +11,7 @@ import {
   type DownloadedImage,
   type ImportSummary,
   type ImageUpload,
+  type MenuChoice,
   type ProductPrefill,
   type UndoResult
 } from '@shared/api'
@@ -142,6 +143,26 @@ export function registerIpc(db: DatabaseSync, paths: DataPaths, backupNow: () =>
     return response === 0
   })
 
+  // Menu du Mac sous le pointeur : renvoie l'id choisi, ou null si le menu se ferme sans choix.
+  ipcMain.handle(IPC.popupMenu, (e, items: MenuChoice[]) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    return new Promise<string | null>((resolve) => {
+      const build = (list: MenuChoice[]): MenuItemConstructorOptions[] =>
+        (Array.isArray(list) ? list : []).slice(0, 60).map((item) =>
+          item.separator
+            ? { type: 'separator' }
+            : {
+                label: String(item.label ?? ''),
+                enabled: item.enabled !== false,
+                ...(item.submenu ? { submenu: build(item.submenu) } : { click: () => resolve(typeof item.id === 'string' ? item.id : null) })
+              }
+        )
+      const menu = Menu.buildFromTemplate(build(items))
+      // Le clic peut arriver juste après la fermeture du menu : on lui laisse un instant.
+      menu.popup({ ...(win ? { window: win } : {}), callback: () => setTimeout(() => resolve(null), 200) })
+    })
+  })
+
   // Seuls les liens web s'ouvrent, dans le navigateur par défaut.
   ipcMain.handle(IPC.openExternal, async (_e, url: string) => {
     if (/^https?:\/\//i.test(url)) await shell.openExternal(url)
@@ -209,6 +230,39 @@ export async function readPageHtml(url: string): Promise<string | null> {
     ])
     await new Promise((resolve) => setTimeout(resolve, 2000))
     return (await win.webContents.executeJavaScript('document.documentElement.outerHTML')) as string
+  } catch {
+    return null
+  } finally {
+    win.destroy()
+  }
+}
+
+// Capture du haut d'une page produit (JPEG en data URL), comme sur un écran d'ordinateur : pour la vérification
+// des prix quand les lectures ne s'accordent pas. Session à part, en mémoire ; null si la page ne s'ouvre pas.
+export async function capturePage(url: string): Promise<string | null> {
+  if (!/^https?:\/\//i.test(url)) return null
+  const win = new BrowserWindow({
+    show: false,
+    width: 1366,
+    height: 1100,
+    webPreferences: { sandbox: true, offscreen: true, partition: 'lecture-produit' }
+  })
+  win.webContents.setAudioMuted(true)
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.session.on('will-download', (e) => e.preventDefault())
+  try {
+    await Promise.race([
+      win.loadURL(url, { userAgent: BROWSER_HEADERS['User-Agent'] }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('délai dépassé')), 25000))
+    ])
+    // Laisse la page afficher son prix (scripts, photos), puis revient en haut.
+    await new Promise((resolve) => setTimeout(resolve, 3000))
+    await win.webContents.executeJavaScript('window.scrollTo(0, 0)')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const image = await win.webContents.capturePage()
+    if (image.isEmpty()) return null
+    const sized = image.getSize().width > 1366 ? image.resize({ width: 1366, quality: 'best' }) : image
+    return `data:image/jpeg;base64,${sized.toJPEG(80).toString('base64')}`
   } catch {
     return null
   } finally {

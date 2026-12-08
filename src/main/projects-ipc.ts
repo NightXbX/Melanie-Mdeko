@@ -32,6 +32,7 @@ export function registerProjectsIpc(db: DatabaseSync, paths: DataPaths): void {
     setNeedAlternatives: (_w, needId, ids) => p.setNeedAlternatives(db, needId, ids),
     setNeedImages: (_w, needId, ids) => p.setNeedImages(db, needId, ids),
     removeNeed: (_w, needId) => p.removeNeed(db, needId),
+    duplicateNeed: (_w, needId, roomId) => p.duplicateNeed(db, needId, typeof roomId === 'number' ? roomId : null),
     setNeedQuantity: (_w, needId, quantity) => p.setNeedQuantity(db, needId, quantity),
     setTrendImages: (_w, id, imageIds) => p.setTrendImages(db, id, imageIds),
     listInspirationImages: () => p.listInspirationImages(db),

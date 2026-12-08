@@ -47,7 +47,7 @@ export function priceToCents(value: unknown): number | null {
 }
 
 // Tous les objets JSON-LD de la page, y compris ceux rangés dans un « @graph » ou une liste.
-function jsonLdNodes(html: string): Record<string, unknown>[] {
+export function jsonLdNodes(html: string): Record<string, unknown>[] {
   const nodes: Record<string, unknown>[] = []
   const visit = (v: unknown) => {
     if (Array.isArray(v)) v.forEach(visit)
@@ -67,7 +67,7 @@ function jsonLdNodes(html: string): Record<string, unknown>[] {
   return nodes
 }
 
-const isType = (o: Record<string, unknown>, type: string) => {
+export const isType = (o: Record<string, unknown>, type: string) => {
   const t = o['@type']
   return Array.isArray(t) ? t.includes(type) : t === type
 }
@@ -94,7 +94,7 @@ function offerPrice(v: unknown): number | null {
 }
 
 // Contenu des balises <meta property|name|itemprop="…" content="…">, quel que soit l'ordre des attributs.
-function metaTags(html: string): Map<string, string> {
+export function metaTags(html: string): Map<string, string> {
   const metas = new Map<string, string>()
   for (const m of html.matchAll(/<meta\s[^>]*>/gi)) {
     const tag = m[0]

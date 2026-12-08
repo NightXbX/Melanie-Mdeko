@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import type { ArticleCard as Card } from '@shared/api'
+import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import type { ArticleCard as Card, MenuChoice } from '@shared/api'
 import { formatPrice } from '@shared/format'
 import type { ProjectNeed, Room } from '@shared/projects'
 import { useApp } from '../../app-context'
@@ -45,6 +45,7 @@ const readCompact = () => {
 // et ses autres propositions. Tout se range en faisant glisser : les besoins d'une pièce à l'autre,
 // les propositions entre elles ou sur « Mon choix », et d'un besoin à l'autre (elles restent aussi à leur place).
 export function NeedsSection({ project, reload }: SectionProps) {
+  const { notify } = useApp()
   const [picking, setPicking] = useState<Picking | null>(null)
   const [editing, setEditing] = useState<Editing>(null)
   const [importing, setImporting] = useState(false)
@@ -70,6 +71,45 @@ export function NeedsSection({ project, reload }: SectionProps) {
   const run = async (action: Promise<unknown>) => {
     await action
     await reload()
+  }
+
+  // Dupliquer : le même article (choix, propositions, photos, quantité) dans une autre pièce, ou à côté.
+  const roomName = (roomId: number | null) => rooms.find((r) => r.id === roomId)?.name ?? null
+  const duplicate = async (need: ProjectNeed, roomId: number | null) => {
+    const copy = await window.mdeko.projects.duplicateNeed(need.id, roomId)
+    await reload()
+    const where = rooms.length ? ` dans « ${roomName(roomId) ?? 'Sans pièce'} »` : ''
+    notify(`« ${need.label ?? need.category ?? 'Article'} » dupliqué${where}`, () => void run(window.mdeko.projects.removeNeed(copy)))
+  }
+  // Pièces proposées pour la copie : la pièce de l'article d'abord, puis les autres.
+  const roomChoices = (need: ProjectNeed): MenuChoice[] => {
+    const all: { id: number | null; name: string }[] = [...rooms.map((r) => ({ id: r.id, name: r.name })), { id: null, name: 'Sans pièce' }]
+    const sorted = [...all.filter((r) => r.id === need.roomId), ...all.filter((r) => r.id !== need.roomId)]
+    return sorted.map((r) => ({ label: r.id === need.roomId ? `${r.name} (même pièce)` : r.name, id: `dup:${r.id ?? 'none'}` }))
+  }
+  const choose = async (need: ProjectNeed, items: MenuChoice[]) => {
+    const picked = await window.mdeko.popupMenu(items)
+    if (!picked) return
+    if (picked.startsWith('dup:')) return duplicate(need, picked === 'dup:none' ? null : Number(picked.slice(4)))
+    if (picked === 'edit' && need.choice) setEditing({ articleId: need.choice.id })
+    else if (picked === 'replace') setPicking({ mode: 'choice', need })
+    else if (picked === 'remove') await run(window.mdeko.projects.removeNeed(need.id))
+  }
+  // Bouton « Dupliquer » : sans pièces, la copie se place juste à côté ; sinon, on choisit la pièce.
+  const onDuplicate = (need: ProjectNeed) =>
+    void (rooms.length ? choose(need, [{ label: 'Dupliquer dans :', enabled: false }, ...roomChoices(need)]) : duplicate(need, need.roomId))
+  // Clic droit sur un article (pas dans un champ, qui garde son menu de correction).
+  const onMenu = (need: ProjectNeed, e: ReactMouseEvent) => {
+    const target = e.target as HTMLElement
+    if (target.closest('input, select, textarea, [contenteditable="true"]')) return
+    e.preventDefault()
+    void choose(need, [
+      rooms.length ? { label: 'Dupliquer dans', submenu: roomChoices(need) } : { label: 'Dupliquer', id: `dup:${need.roomId ?? 'none'}` },
+      { label: 'Modifier l’article…', id: 'edit', enabled: !!need.choice },
+      { label: 'Remplacer « Mon choix »…', id: 'replace' },
+      { separator: true },
+      { label: 'Retirer du projet', id: 'remove' }
+    ])
   }
 
   const apply = (p: Picking, id: number) => {
@@ -193,6 +233,8 @@ export function NeedsSection({ project, reload }: SectionProps) {
                   drag={needs.item(need.id, zoneOf(need.roomId))}
                   run={run}
                   onOpen={() => setOpened(toggle(opened, need.id))}
+                  onDuplicate={() => onDuplicate(need)}
+                  onMenu={(e) => onMenu(need, e)}
                 />
               ) : (
                 <NeedCard
@@ -205,6 +247,8 @@ export function NeedsSection({ project, reload }: SectionProps) {
                   onPick={setPicking}
                   onEdit={(articleId) => setEditing({ articleId })}
                   onCollapse={compact ? () => setOpened(toggle(opened, need.id)) : undefined}
+                  onDuplicate={() => onDuplicate(need)}
+                  onMenu={(e) => onMenu(need, e)}
                 />
               )
             )
@@ -271,6 +315,8 @@ interface NeedCardProps {
   onPick(p: Picking): void
   onEdit(articleId: number): void
   onCollapse?(): void // affichage compact : revenir à une ligne
+  onDuplicate(): void
+  onMenu(e: ReactMouseEvent): void // clic droit
 }
 
 // Affichage compact : une ligne par article, pour en voir beaucoup et les déplacer facilement.
@@ -279,11 +325,13 @@ function NeedRow({
   rooms,
   drag,
   run,
-  onOpen
-}: Pick<NeedCardProps, 'need' | 'rooms' | 'drag' | 'run'> & { onOpen(): void }) {
+  onOpen,
+  onDuplicate,
+  onMenu
+}: Pick<NeedCardProps, 'need' | 'rooms' | 'drag' | 'run' | 'onDuplicate' | 'onMenu'> & { onOpen(): void }) {
   const choice = need.choice
   return (
-    <div className="need-row" {...drag} onDoubleClick={onOpen}>
+    <div className="need-row" {...drag} onDoubleClick={onOpen} onContextMenu={onMenu}>
       <span className="grip" title="Faire glisser pour déplacer">
         <Icon name="grip" size={14} />
       </span>
@@ -311,6 +359,9 @@ function NeedRow({
           ))}
         </select>
       )}
+      <button type="button" className="button button-plain" onClick={onDuplicate}>
+        Dupliquer
+      </button>
       <button type="button" className="button button-plain" onClick={onOpen}>
         Détails
       </button>
@@ -318,7 +369,7 @@ function NeedRow({
   )
 }
 
-function NeedCard({ projectId, need, rooms, drag, run, onPick, onEdit, onCollapse }: NeedCardProps) {
+function NeedCard({ projectId, need, rooms, drag, run, onPick, onEdit, onCollapse, onDuplicate, onMenu }: NeedCardProps) {
   const { notify } = useApp()
   const altZone = `alts:${need.id}`
   const choiceZone = `choice:${need.id}`
@@ -350,7 +401,7 @@ function NeedCard({ projectId, need, rooms, drag, run, onPick, onEdit, onCollaps
   })
 
   return (
-    <div className="need" {...drag}>
+    <div className="need" {...drag} onContextMenu={onMenu}>
       <div className="need-head">
         <span className="grip" title="Faire glisser pour déplacer">
           <Icon name="grip" size={14} />
@@ -375,6 +426,9 @@ function NeedCard({ projectId, need, rooms, drag, run, onPick, onEdit, onCollaps
           )}
           <button type="button" className="button button-plain" onClick={() => onPick({ mode: 'choice', need })}>
             Remplacer
+          </button>
+          <button type="button" className="button button-plain" onClick={onDuplicate}>
+            Dupliquer
           </button>
           {onCollapse && (
             <button type="button" className="button button-plain" onClick={onCollapse}>

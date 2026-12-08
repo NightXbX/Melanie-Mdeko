@@ -4547,6 +4547,15 @@ img.pv {
   color: var(--accent);
 }
 
+.price-row.is-found.is-check .price-row-status {
+  color: #b26a00;
+}
+
+.price-row-readings {
+  display: block;
+  color: var(--text);
+}
+
 .price-row.is-unavailable .price-row-status,
 .price-row.is-not_product .price-row-status {
   color: #c4372b;
