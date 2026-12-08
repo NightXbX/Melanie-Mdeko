@@ -39,6 +39,18 @@ describe('migrations', () => {
     expect(other.prepare("SELECT value FROM settings WHERE key = 'ai_models'").get()).toEqual({ value: '["google/gemini-3.1-flash-image"]' })
   })
 
+  it('relève à 100 $ un plafond IA plus bas, garde un plafond plus haut', () => {
+    const cap = (before: string) => {
+      const db = openDatabase(':memory:')
+      migrate(db, MIGRATIONS.filter((m) => m.version <= 17))
+      db.prepare("INSERT INTO settings (key, value) VALUES ('ai_monthly_cap_cents', ?)").run(before)
+      migrate(db)
+      return (db.prepare("SELECT value FROM settings WHERE key = 'ai_monthly_cap_cents'").get() as { value: string }).value
+    }
+    expect(cap('1000')).toBe('10000')
+    expect(cap('20000')).toBe('20000')
+  })
+
   it('réunit les anciennes graphies de « Bilboquet Deco »', () => {
     const db = openDatabase(':memory:')
     migrate(db, MIGRATIONS.filter((m) => m.version <= 5))

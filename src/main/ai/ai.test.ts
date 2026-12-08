@@ -104,7 +104,7 @@ describe('assistant IA : versions des rendus', () => {
   })
 
   it('enregistre les moteurs et le plafond', () => {
-    expect(getAiSettings(db)).toMatchObject({ models: ['openai/gpt-image-2', 'google/gemini-3.1-flash-image'], capCents: 1000 })
+    expect(getAiSettings(db)).toMatchObject({ models: ['openai/gpt-image-2', 'google/gemini-3.1-flash-image'], capCents: 10000 })
     expect(pickModel(db)).toBe('openai/gpt-image-2')
     expect(pickModel(db, 'google/gemini-3.1-flash-image')).toBe('google/gemini-3.1-flash-image')
     expect(pickModel(db, 'inconnu/moteur')).toBe('openai/gpt-image-2')

@@ -8,7 +8,7 @@ import { mediaUrl } from '../media-urls'
 // Moteurs d'images : le premier sert par défaut (une seule image par demande, pour limiter la dépense),
 // le second est proposé au choix au moment de retoucher. Modifiables dans les Réglages.
 export const DEFAULT_MODELS = ['openai/gpt-image-2', 'google/gemini-3.1-flash-image']
-export const DEFAULT_CAP_CENTS = 1000 // 10 $ par mois
+export const DEFAULT_CAP_CENTS = 10000 // 100 $ par mois (environ 92 €), relevé en décembre 2026
 // Modèles de l'assistant (OpenRouter) : modifiables dans les Réglages, les identifiants changent souvent.
 export const DEFAULT_CHAT_MODEL = 'openai/gpt-5.4'
 // Vérification des prix : un modèle économique suffit (réglage caché « ai_check_model »).

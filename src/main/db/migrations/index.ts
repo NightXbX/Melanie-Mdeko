@@ -17,6 +17,7 @@ import m014 from './014_verifie_a_la_main.sql?raw'
 import m015 from './015_reperes_discussion.sql?raw'
 import m016 from './016_calendrier.sql?raw'
 import m017 from './017_moteur_images_par_defaut.sql?raw'
+import m018 from './018_plafond_ia_100_dollars.sql?raw'
 
 export const SOURCES: Record<string, string> = {
   '001_schema_initial': m001,
@@ -35,5 +36,6 @@ export const SOURCES: Record<string, string> = {
   '014_verifie_a_la_main': m014,
   '015_reperes_discussion': m015,
   '016_calendrier': m016,
-  '017_moteur_images_par_defaut': m017
+  '017_moteur_images_par_defaut': m017,
+  '018_plafond_ia_100_dollars': m018
 }
