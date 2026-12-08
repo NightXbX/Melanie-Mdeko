@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import type { AiMark, AiProposal, AiStatus, AiVersion, EditableImage } from '@shared/api'
+import { engineName, type AiMark, type AiProposal, type AiStatus, type AiVersion, type EditableImage } from '@shared/api'
 import { FULL, movePoint } from '@shared/crop'
 import type { ProjectRender } from '@shared/projects'
 import { useApp, useUndoHandler } from '../../app-context'
@@ -23,8 +23,8 @@ const IDEAS = [
 export const dollars = (cents: number) => `${(cents / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`
 const cleanError = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
-// Assistant de retouche d'un rendu : une demande en français, des images de référence, deux propositions
-// (une par moteur, à l'aveugle), comparaison avant / après, puis « Garder » ou « Réessayer ».
+// Assistant de retouche d'un rendu : une demande en français, des images de référence, une proposition du moteur
+// choisi (ChatGPT Image par défaut, Nano Banana au choix), comparaison avant / après, puis « Garder » ou « Réessayer ».
 export function AiSheet({ render, onClose, onChanged }: { render: ProjectRender; onClose(): void; onChanged(): void }) {
   const { notify, refresh } = useApp()
   const [status, setStatus] = useState<AiStatus | null>(null)
@@ -34,6 +34,7 @@ export function AiSheet({ render, onClose, onChanged }: { render: ProjectRender;
   const [picking, setPicking] = useState(false)
   const [running, setRunning] = useState(false)
   const [proposals, setProposals] = useState<AiProposal[] | null>(null)
+  const [model, setModel] = useState<string | null>(null) // null : le moteur par défaut
   const [compared, setCompared] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [dropping, setDropping] = useState(false)
@@ -90,7 +91,8 @@ export function AiSheet({ render, onClose, onChanged }: { render: ProjectRender;
     }
   }
 
-  const run = async () => {
+  const run = async (engine = model) => {
+    setModel(engine)
     setError(null)
     setRunning(true)
     setProposals(null)
@@ -102,7 +104,7 @@ export function AiSheet({ render, onClose, onChanged }: { render: ProjectRender;
         marked.push({ target: key === 'render' ? 'render' : Number(key), overlay: await strokesToPng(strokes, width, ratios.current[key] ?? 9 / 16) })
       }
       setDrawing(false)
-      const result = await window.mdeko.ai.edit(render.id, prompt, refs.map((r) => r.id), marked)
+      const result = await window.mdeko.ai.edit(render.id, prompt, refs.map((r) => r.id), marked, engine ?? undefined)
       setProposals(result)
       setCompared(Math.max(0, result.findIndex((p) => p.imageUrl)))
       if (result.every((p) => p.error)) setError(result[0].error)
@@ -131,7 +133,10 @@ export function AiSheet({ render, onClose, onChanged }: { render: ProjectRender;
 
   const shown = proposals?.[compared]
   const remaining = status ? status.settings.capCents - status.spentCents : 0
-  const count = status?.settings.models.length ?? 2
+  const models = status?.settings.models ?? []
+  const engine = model && models.includes(model) ? model : models[0]
+  const other = models.find((m) => m !== engine)
+  const estimate = engine ? (status?.estimates[engine] ?? 0) : 0
 
   return (
     <div
@@ -200,7 +205,7 @@ export function AiSheet({ render, onClose, onChanged }: { render: ProjectRender;
             {running && (
               <div className="ai-running">
                 <span className="ai-spinner" />
-                <p>Création de {count > 1 ? `${count} propositions` : 'la proposition'}… environ une minute.</p>
+                <p>Création de la proposition{engine ? ` avec ${engineName(engine)}` : ''}… environ une minute.</p>
                 <button type="button" className="button" onClick={() => void window.mdeko.ai.cancel()}>
                   Arrêter
                 </button>
@@ -211,21 +216,21 @@ export function AiSheet({ render, onClose, onChanged }: { render: ProjectRender;
           <div className="ai-panel">
             {proposals ? (
               <>
-                <h3>{proposals.length > 1 ? 'Laquelle préférez-vous ?' : 'Résultat'}</h3>
+                <h3>Résultat{engine ? ` (${engineName(engine)})` : ''}</h3>
                 <div className="ai-proposals">
                   {proposals.map((p, i) => (
                     <div key={i} className={`ai-proposal${i === compared ? ' is-selected' : ''}`}>
                       {p.imageUrl ? (
                         <button type="button" className="ai-proposal-image" onClick={() => setCompared(i)}>
                           <img src={p.imageUrl} alt="" />
-                          <span className="ai-proposal-label">Proposition {String.fromCharCode(65 + i)}</span>
+                          {proposals.length > 1 && <span className="ai-proposal-label">Proposition {String.fromCharCode(65 + i)}</span>}
                         </button>
                       ) : (
                         <p className="ai-proposal-error">{p.error}</p>
                       )}
                       {p.versionId !== null && (
                         <button type="button" className="button button-primary" onClick={() => void keep(p)}>
-                          Garder celle-ci
+                          Garder cette version
                         </button>
                       )}
                     </div>
@@ -236,8 +241,13 @@ export function AiSheet({ render, onClose, onChanged }: { render: ProjectRender;
                   <button type="button" className="button" onClick={() => void run()}>
                     Réessayer
                   </button>
+                  {other && (
+                    <button type="button" className="button" onClick={() => void run(other)}>
+                      Essayer avec {engineName(other)}
+                    </button>
+                  )}
                   <button type="button" className="button button-plain" onClick={() => setProposals(null)}>
-                    Aucune ne me plaît
+                    Changer la demande
                   </button>
                 </div>
               </>
@@ -301,7 +311,20 @@ export function AiSheet({ render, onClose, onChanged }: { render: ProjectRender;
 
                 {error && <p className="editor-error">{error}</p>}
                 {status && !status.hasKey && <p className="editor-error">Ajoutez d’abord la clé OpenRouter dans les Réglages (⌘,).</p>}
-                {status?.hasKey && remaining < status.estimateCents && (
+                {models.length > 1 && (
+                  <div className="field">
+                    <span>Moteur d’images</span>
+                    <div className="segmented">
+                      {models.map((m, i) => (
+                        <button key={m} type="button" className={`button${m === engine ? ' is-active' : ''}`} disabled={running} onClick={() => setModel(m)}>
+                          {engineName(m)}
+                          {i === 0 ? ' (habituel)' : ''}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {status?.hasKey && remaining < estimate && (
                   <p className="editor-error">Le plafond du mois est presque atteint : il peut être relevé dans les Réglages.</p>
                 )}
                 <button
@@ -310,8 +333,8 @@ export function AiSheet({ render, onClose, onChanged }: { render: ProjectRender;
                   disabled={running || !prompt.trim() || !status?.hasKey}
                   onClick={() => void run()}
                 >
-                  {count > 1 ? `Créer ${count} propositions` : 'Créer la proposition'}
-                  {status ? ` (environ ${dollars(status.estimateCents)})` : ''}
+                  Créer la proposition
+                  {status ? ` (environ ${dollars(estimate)})` : ''}
                 </button>
               </>
             )}

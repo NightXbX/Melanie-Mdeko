@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { engineName } from '@shared/api'
 import type { ChatImage, ChatMark, ChatMessageView, ChatSummary, RecordingView } from '@shared/assistant'
 import { useApp, useUndoHandler } from '../app-context'
 import { durationLabel, isAudio, prepareRecording } from '../lib/audio'
@@ -120,6 +121,8 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
     if (busy || (!text.trim() && !draft.images.length)) return
     const id = await ensureChat()
     const images = draft.images
+    // Moteur choisi dans la retouche : seulement pour une retouche (sinon le moteur par défaut).
+    const engine = marking !== null || images.some((i) => i.strokes?.length) ? imageModel : null
     setDraft({ text: '', images: [] })
     setMarking(null)
     setError(null)
@@ -132,7 +135,7 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
       for (const img of images) {
         if (img.strokes?.length) marks.push({ imageId: img.id, overlay: await strokesToPng(img.strokes, MARKS_WIDTH, img.ratio ?? 9 / 16) })
       }
-      await window.mdeko.assistant.send(id, text, images.map((i) => i.id), marks)
+      await window.mdeko.assistant.send(id, text, images.map((i) => i.id), marks, engine)
     } catch (e) {
       setError(cleanError(e))
       setDraft({ text, images })
@@ -218,6 +221,7 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
 
   // Image en cours d'annotation (identifiant d'une image jointe) : l'éditeur de retouche est ouvert.
   const [marking, setMarking] = useState<number | null>(null)
+  const [imageModel, setImageModel] = useState<string | null>(null) // null : le moteur d'images par défaut
   const markedImage = draft.images.find((i) => i.id === marking) ?? null
   const updateImage = (id: number, change: Partial<DraftImage>) =>
     setDraft((d) => ({ ...d, images: d.images.map((i) => (i.id === id ? { ...i, ...change } : i)) }))
@@ -525,6 +529,8 @@ export function Assistant({ projectId, onReportChanged }: { projectId: number | 
           image={markedImage}
           text={draft.text}
           busy={!!busy}
+          engine={imageModel}
+          onEngine={setImageModel}
           onText={(text) => setDraft((d) => ({ ...d, text }))}
           onChange={(change) => updateImage(markedImage.id, change)}
           onSend={() => void send()}
@@ -634,6 +640,8 @@ function RetouchEditor({
   image,
   text,
   busy,
+  engine,
+  onEngine,
   onText,
   onChange,
   onSend,
@@ -642,6 +650,8 @@ function RetouchEditor({
   image: DraftImage
   text: string
   busy: boolean
+  engine: string | null
+  onEngine(model: string): void
   onText(text: string): void
   onChange(change: Partial<DraftImage>): void
   onSend(): void
@@ -649,7 +659,14 @@ function RetouchEditor({
 }) {
   const img = useRef<HTMLImageElement>(null)
   const [shape, setShape] = useState<MarkupShape>('rect')
+  const [models, setModels] = useState<string[]>([])
   const strokes = image.strokes ?? []
+  const current = engine && models.includes(engine) ? engine : models[0]
+
+  // Moteurs d'images des Réglages : le premier par défaut, l'autre au choix.
+  useEffect(() => {
+    void window.mdeko.ai.status().then((s) => setModels(s.settings.models), () => setModels([]))
+  }, [])
   const undo = () => onChange({ strokes: strokes.slice(0, -1) })
 
   // ⌘Z retire le dernier cadre ou trait.
@@ -692,6 +709,16 @@ function RetouchEditor({
             Tout effacer
           </button>
         </div>
+        {models.length > 1 && (
+          <div className="retouch-tools">
+            <span className="retouch-label">Moteur</span>
+            {models.map((m) => (
+              <button key={m} type="button" className={m === current ? 'is-active' : ''} disabled={busy} onClick={() => onEngine(m)}>
+                {engineName(m)}
+              </button>
+            ))}
+          </div>
+        )}
         <button type="button" onClick={onClose}>
           Fermer
         </button>

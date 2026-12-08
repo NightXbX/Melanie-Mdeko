@@ -25,6 +25,20 @@ describe('migrations', () => {
     ).toThrow()
   })
 
+  it('met GPT Image en premier moteur d’images, sans toucher un réglage choisi à la main', () => {
+    const db = openDatabase(':memory:')
+    migrate(db, MIGRATIONS.filter((m) => m.version <= 16))
+    db.prepare("INSERT INTO settings (key, value) VALUES ('ai_models', ?)").run('["google/gemini-3.1-flash-image","openai/gpt-image-2"]')
+    migrate(db)
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'ai_models'").get()).toEqual({ value: '["openai/gpt-image-2","google/gemini-3.1-flash-image"]' })
+
+    const other = openDatabase(':memory:')
+    migrate(other, MIGRATIONS.filter((m) => m.version <= 16))
+    other.prepare("INSERT INTO settings (key, value) VALUES ('ai_models', ?)").run('["google/gemini-3.1-flash-image"]')
+    migrate(other)
+    expect(other.prepare("SELECT value FROM settings WHERE key = 'ai_models'").get()).toEqual({ value: '["google/gemini-3.1-flash-image"]' })
+  })
+
   it('réunit les anciennes graphies de « Bilboquet Deco »', () => {
     const db = openDatabase(':memory:')
     migrate(db, MIGRATIONS.filter((m) => m.version <= 5))

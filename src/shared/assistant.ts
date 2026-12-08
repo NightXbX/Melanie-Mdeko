@@ -58,7 +58,8 @@ export interface AssistantApi {
   restoreChat(id: number): Promise<void>
   messages(chatId: number): Promise<ChatMessageView[]>
   // Envoie un message (texte, images jointes et leurs repères rouges) ; renvoie la réponse de l'assistant.
-  send(chatId: number, text: string, imageIds: number[], marks?: ChatMark[]): Promise<ChatMessageView[]>
+  // `imageModel` : moteur d'images choisi dans la retouche (sinon celui par défaut).
+  send(chatId: number, text: string, imageIds: number[], marks?: ChatMark[], imageModel?: string | null): Promise<ChatMessageView[]>
   cancel(): Promise<void>
   // Dictée au micro : autorisation du Mac, puis le son (morceaux WAV 16 kHz) → texte propre.
   microphoneAccess(): Promise<boolean>

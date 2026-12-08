@@ -10,7 +10,7 @@ import { aiImages, fetchJson, requireOpenRouterKey } from '../ai'
 import imageInstructions from '../ai/instructions-v3.txt?raw'
 import { chatCompletion, listChatModels, OpenRouterError, openRouterProvider, replacementAudioModel, type ChatContent, type ChatMessage, type ChatTool } from '../ai/openrouter'
 import { applyFoundPrice, checkPrices, PRICE_CHECK_ESTIMATE_CENTS, priceCheckTargets } from '../ai/prices'
-import { AUDIO_FALLBACK_MODELS, checkCap, checkModel, getAiSettings, recordUsage, saveAiSettings } from '../ai/versions'
+import { AUDIO_FALLBACK_MODELS, checkCap, checkModel, estimateCents, getAiSettings, pickModel, recordUsage, saveAiSettings } from '../ai/versions'
 import { readPageHtml } from '../ipc'
 import { bookData } from '../book/data'
 import { mediaUrl } from '../media-urls'
@@ -33,7 +33,7 @@ const TOOLS: ChatTool[] = [
     type: 'function',
     function: {
       name: 'edit_image',
-      description: 'Retouche une image de la conversation avec le moteur d’images (deux propositions en duel si deux moteurs sont réglés).',
+      description: 'Retouche une image de la conversation avec le moteur d’images (une image par demande).',
       parameters: {
         type: 'object',
         properties: {
@@ -43,7 +43,11 @@ const TOOLS: ChatTool[] = [
             description: 'Copie de cette image avec les repères rouges de Mélanie (zone à modifier), si elle en a tracé. Facultatif.'
           },
           instructions: { type: 'string', description: 'La retouche demandée, en anglais, précise.' },
-          reference_image_ids: { type: 'array', items: { type: 'integer' }, description: 'Images de référence (produit à ajouter…), facultatif.' }
+          reference_image_ids: { type: 'array', items: { type: 'integer' }, description: 'Images de référence (produit à ajouter…), facultatif.' },
+          other_engine: {
+            type: 'boolean',
+            description: 'true seulement si Mélanie demande l’autre moteur d’images (Nano Banana) ; sinon le moteur par défaut (ChatGPT Image).'
+          }
         },
         required: ['image_id', 'instructions']
       }
@@ -290,19 +294,22 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
     return store(Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'), 'image/jpeg').id
   }
 
-  // Retouche demandée par l'assistant : les moteurs d'images des Réglages, en même temps. Le moteur reçoit
+  // Retouche demandée par l'assistant : une image, par le moteur choisi dans la retouche (`wanted`), sinon par
+  // l'autre moteur si Mélanie l'a demandé, sinon par le moteur par défaut. Le moteur reçoit
   // toujours l'image propre ; la copie aux repères rouges part en plus, pour montrer où agir.
   // `marks` : copies annotées de la discussion ; `lastMarks` : celles du message qu'on vient d'envoyer,
   // jointes d'office à leur original.
   const editImage = async (
     key: string,
-    args: { image_id: number; marked_image_id?: number; instructions: string; reference_image_ids?: number[] },
+    args: { image_id: number; marked_image_id?: number; instructions: string; reference_image_ids?: number[]; other_engine?: boolean },
     marks: Map<number, number>,
     lastMarks: Map<number, number>,
+    wanted: string | null,
     signal: AbortSignal
   ) => {
     const { models } = getAiSettings(db)
-    checkCap(db, models.length * 10)
+    const model = pickModel(db, wanted ?? (args.other_engine === true ? models[1] : null))
+    checkCap(db, estimateCents(db, model))
     let target = args.image_id
     let marked = typeof args.marked_image_id === 'number' && marks.get(args.marked_image_id) === target ? args.marked_image_id : null
     if (marks.has(target)) {
@@ -323,19 +330,13 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
       lines.push(`Image ${images.length} is a copy of image 1 with red marks drawn by the designer: they show where or what the request is about. Edit image 1, never image ${images.length}.`)
     }
     const prompt = `${imageInstructions}\n${lines.join('\n')}\nRequest:\n${args.instructions}`
-    const provider = openRouterProvider(key, fetchJson)
-    const results = await Promise.all(
-      models.map(async (model) => {
-        try {
-          const out = await provider.edit({ model, prompt, images }, signal)
-          recordUsage(db, 'image', model, out.costCents)
-          return { id: store(out.bytes, out.mimeType).id, error: null }
-        } catch (e) {
-          return { id: null, error: (e as Error).message }
-        }
-      })
-    )
-    return results
+    try {
+      const out = await openRouterProvider(key, fetchJson).edit({ model, prompt, images }, signal)
+      recordUsage(db, 'image', model, out.costCents)
+      return [{ id: store(out.bytes, out.mimeType).id, error: null }]
+    } catch (e) {
+      return [{ id: null, error: (e as Error).message }]
+    }
   }
 
   const api: AssistantApi = {
@@ -358,7 +359,7 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
     restoreChat: async (id) => void db.prepare('UPDATE chats SET deleted_at = NULL WHERE id = ?').run(id),
     messages: async (chatId) => messageRows(chatId).map(view),
 
-    send: async (chatId, text, imageIdsIn, marksIn = []) => {
+    send: async (chatId, text, imageIdsIn, marksIn = [], imageModel = null) => {
       if (running) throw new Error('L’assistant répond déjà à une demande.')
       const chat = chatOf(chatId)
       const content = text.trim()
@@ -408,12 +409,12 @@ export function registerAssistantIpc(db: DatabaseSync, paths: DataPaths): void {
                 notes.push(`Retenu : ${args.fact.trim()}`)
                 result = 'Enregistré.'
               } else if (call.function.name === 'edit_image') {
-                const results = await editImage(key, args as never, chatMarks(chatId), lastMarks, controller.signal)
+                const results = await editImage(key, args as never, chatMarks(chatId), lastMarks, imageModel, controller.signal)
                 const ok = results.filter((r) => r.id !== null).map((r) => r.id as number)
                 produced.push(...ok)
                 const errors = results.filter((r) => r.error).map((r) => r.error)
                 result = ok.length
-                  ? `${ok.length} image(s) produite(s) : ${ok.map((id) => `image n° ${id}`).join(', ')}.${errors.length ? ` Échec d'un moteur : ${errors[0]}` : ''}`
+                  ? `${ok.length} image(s) produite(s) : ${ok.map((id) => `image n° ${id}`).join(', ')}.`
                   : `La retouche a échoué : ${errors[0] ?? 'raison inconnue'}`
               } else {
                 const r = runCalendarTool(db, call.function.name, args, chat.project_id)

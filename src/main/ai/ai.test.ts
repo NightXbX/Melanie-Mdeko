@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { migrate, openDatabase } from '../db/database'
 import { createProject, getProject } from '../projects'
 import { chatCompletion, OpenRouterError, openRouterProvider, replacementAudioModel, type Fetch } from './openrouter'
-import { addProposal, currentImage, duelScore, estimateCents, getAiSettings, keepVersion, monthSpentCents, renderHistory, saveAiSettings, showVersion } from './versions'
+import { addProposal, currentImage, duelScore, estimateCents, getAiSettings, keepVersion, monthSpentCents, pickModel, renderHistory, saveAiSettings, showVersion } from './versions'
 
 let db: DatabaseSync
 let renderId: number
@@ -104,7 +104,10 @@ describe('assistant IA : versions des rendus', () => {
   })
 
   it('enregistre les moteurs et le plafond', () => {
-    expect(getAiSettings(db)).toMatchObject({ models: ['google/gemini-3.1-flash-image', 'openai/gpt-image-2'], capCents: 1000 })
+    expect(getAiSettings(db)).toMatchObject({ models: ['openai/gpt-image-2', 'google/gemini-3.1-flash-image'], capCents: 1000 })
+    expect(pickModel(db)).toBe('openai/gpt-image-2')
+    expect(pickModel(db, 'google/gemini-3.1-flash-image')).toBe('google/gemini-3.1-flash-image')
+    expect(pickModel(db, 'inconnu/moteur')).toBe('openai/gpt-image-2')
     saveAiSettings(db, { models: [' openai/gpt-image-2 ', '', 'openai/gpt-image-2'], capCents: 500 })
     expect(getAiSettings(db)).toMatchObject({ models: ['openai/gpt-image-2'], capCents: 500 })
   })

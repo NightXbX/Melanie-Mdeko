@@ -161,7 +161,7 @@ export function SettingsSheet({ onClose }: { onClose(): void }) {
               <div className="field-row">
                 {[0, 1].map((i) => (
                   <label key={i} className="field">
-                    <span>{i === 0 ? 'Moteur 1' : 'Moteur 2 (vide : un seul moteur, sans duel)'}</span>
+                    <span>{i === 0 ? 'Moteur d’images habituel' : 'Autre moteur, à choisir au moment de retoucher (vide : aucun)'}</span>
                     <input
                       list="mdeko-ai-models"
                       value={models[i] ?? ''}
@@ -218,7 +218,7 @@ export function SettingsSheet({ onClose }: { onClose(): void }) {
               </label>
               {ai.score.length > 0 && (
                 <div className="field">
-                  <span>Duel : propositions gardées</span>
+                  <span>Images gardées, par moteur</span>
                   <p className="settings-value">
                     {ai.score.map((m) => `${m.model} : ${m.kept} sur ${m.proposed}`).join(' · ')}
                   </p>

@@ -4265,6 +4265,13 @@ img.pv {
   background: rgba(255, 255, 255, 0.08);
 }
 
+.retouch-label {
+  align-self: center;
+  padding: 0 6px 0 8px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
 .retouch-bar button {
   display: flex;
   align-items: center;

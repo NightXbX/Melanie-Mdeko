@@ -5,8 +5,9 @@ import { mediaUrl } from '../media-urls'
 // Versions retouchées des rendus (render_versions) : chaque proposition est gardée avec son moteur, sa demande
 // et son coût ; celle que Mélanie garde devient l'image du rendu dans le book, l'original reste toujours disponible.
 
-// Duel de la première semaine : Nano Banana 2 contre GPT Image 2. Modifiable dans les Réglages.
-export const DEFAULT_MODELS = ['google/gemini-3.1-flash-image', 'openai/gpt-image-2']
+// Moteurs d'images : le premier sert par défaut (une seule image par demande, pour limiter la dépense),
+// le second est proposé au choix au moment de retoucher. Modifiables dans les Réglages.
+export const DEFAULT_MODELS = ['openai/gpt-image-2', 'google/gemini-3.1-flash-image']
 export const DEFAULT_CAP_CENTS = 1000 // 10 $ par mois
 // Modèles de l'assistant (OpenRouter) : modifiables dans les Réglages, les identifiants changent souvent.
 export const DEFAULT_CHAT_MODEL = 'openai/gpt-5.4'
@@ -81,7 +82,13 @@ export function estimateCents(db: DatabaseSync, model: string): number {
   return r.c ?? DEFAULT_ESTIMATE_CENTS
 }
 
-// Duel : nombre de fois où la proposition de chaque moteur a été gardée.
+// Moteur demandé s'il fait partie des Réglages, sinon le moteur par défaut.
+export function pickModel(db: DatabaseSync, wanted?: string | null): string {
+  const { models } = getAiSettings(db)
+  return wanted && models.includes(wanted) ? wanted : models[0]
+}
+
+// Nombre de fois où la proposition de chaque moteur a été gardée (duel des premières semaines compris).
 export function duelScore(db: DatabaseSync): { model: string; kept: number; proposed: number }[] {
   return db
     .prepare('SELECT model, sum(kept) AS kept, count(*) AS proposed FROM render_versions WHERE model IS NOT NULL GROUP BY model ORDER BY kept DESC')

@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { ipcMain, nativeImage, net, safeStorage } from 'electron'
-import { AI_METHODS, IPC, type AiApi, type AiMark, type AiProposal } from '@shared/api'
+import { AI_METHODS, IPC, type AiApi, type AiMark } from '@shared/api'
 import { uploadImage } from '../article-edit'
 import type { DataPaths } from '../paths'
 import instructions from './instructions-v3.txt?raw'
@@ -15,6 +15,7 @@ import {
   getAiSettings,
   keepVersion,
   monthSpentCents,
+  pickModel,
   renderHistory,
   saveAiSettings,
   showVersion
@@ -117,7 +118,7 @@ export function registerAiIpc(db: DatabaseSync, paths: DataPaths): void {
         settings,
         spentCents: monthSpentCents(db),
         creditCents: getKey() ? await remainingCredit(getKey()!, fetchJson) : null,
-        estimateCents: settings.models.reduce((sum, m) => sum + estimateCents(db, m), 0),
+        estimates: Object.fromEntries(settings.models.map((m) => [m, estimateCents(db, m)])),
         score: duelScore(db)
       }
     },
@@ -133,39 +134,35 @@ export function registerAiIpc(db: DatabaseSync, paths: DataPaths): void {
     saveSettings: async (settings) => saveAiSettings(db, settings),
     listModels: async () => listImageModels(requireKey(), fetchJson),
 
-    // Une demande = une proposition par moteur, en même temps ; l'ordre est tiré au sort (duel à l'aveugle).
-    edit: async (renderId, prompt, referenceImageIds, marks = []) => {
+    // Une demande = une image, par le moteur choisi (le premier des Réglages par défaut).
+    edit: async (renderId, prompt, referenceImageIds, marks = [], wanted) => {
       if (running) throw new Error('Une retouche est déjà en cours.')
       const text = prompt.trim()
       if (!text) throw new Error('Écrivez ce que vous voulez changer.')
       const key = requireKey()
-      const { models, capCents } = getAiSettings(db)
-      const estimate = models.reduce((sum, m) => sum + estimateCents(db, m), 0)
-      if (monthSpentCents(db) + estimate > capCents) {
+      const { capCents } = getAiSettings(db)
+      const model = pickModel(db, wanted)
+      if (monthSpentCents(db) + estimateCents(db, model) > capCents) {
         throw new Error(`Le plafond de ${(capCents / 100).toLocaleString('fr-FR')} $ de ce mois est atteint. Il peut être relevé dans les Réglages.`)
       }
       const source = currentImage(db, renderId)
       const { images, description } = requestImages(source.imageId, referenceImageIds, marks)
-      const full = `${instructions}\n${description}\nRequest from the interior designer (in French):\n${text}`
+      const full = `${instructions}
+${description}
+Request from the interior designer (in French):
+${text}`
       const provider = openRouterProvider(key, fetchJson)
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(), TIMEOUT)
       running = controller
       try {
-        const results = await Promise.all(
-          models.map(async (model): Promise<AiProposal> => {
-            try {
-              const out = await provider.edit({ model, prompt: full, images }, controller.signal)
-              const image = store(out.bytes, out.mimeType)
-              const versionId = addProposal(db, { renderId, parentId: source.versionId, imageId: image.id, prompt: text, model, costCents: out.costCents })
-              return { versionId, imageUrl: image.url, costCents: out.costCents, error: null }
-            } catch (e) {
-              const error = controller.signal.aborted ? 'La retouche a été arrêtée ou a pris trop de temps.' : (e as Error).message
-              return { versionId: null, imageUrl: null, costCents: 0, error }
-            }
-          })
-        )
-        return results.sort(() => Math.random() - 0.5)
+        const out = await provider.edit({ model, prompt: full, images }, controller.signal)
+        const image = store(out.bytes, out.mimeType)
+        const versionId = addProposal(db, { renderId, parentId: source.versionId, imageId: image.id, prompt: text, model, costCents: out.costCents })
+        return [{ versionId, imageUrl: image.url, costCents: out.costCents, error: null }]
+      } catch (e) {
+        const error = controller.signal.aborted ? 'La retouche a été arrêtée ou a pris trop de temps.' : (e as Error).message
+        return [{ versionId: null, imageUrl: null, costCents: 0, error }]
       } finally {
         clearTimeout(timer)
         running = null

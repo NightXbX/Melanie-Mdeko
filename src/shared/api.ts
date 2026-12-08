@@ -200,7 +200,7 @@ export const HOMEBYME_METHODS = ['read', 'remember', 'guessCategory'] as const s
 // --- Assistant IA (retouche des rendus) ---
 
 export interface AiSettings {
-  models: string[] // 1 moteur, ou 2 pour le duel
+  models: string[] // moteurs d'images : le premier par défaut, le second au choix
   capCents: number // plafond de dépense du mois (images, discussion, vocaux et vérifications ensemble)
   chatModel: string // modèle de l'assistant (discussion, comptes-rendus, vérification des prix)
   audioModel: string // modèle qui transcrit les vocaux
@@ -213,11 +213,18 @@ export interface AiStatus {
   settings: AiSettings
   spentCents: number // ce mois-ci
   creditCents: number | null // crédit restant sur le compte OpenRouter (null : inconnu)
-  estimateCents: number // coût probable d'une demande (toutes propositions comprises)
+  estimates: Record<string, number> // coût probable d'une image, par moteur
   score: { model: string; kept: number; proposed: number }[]
 }
 
-// Proposition d'un moteur ; le nom du moteur n'est pas montré pendant le duel, pour ne pas influencer le choix.
+// Nom d'un moteur d'images tel que Mélanie le connaît.
+export function engineName(model: string): string {
+  if (model.startsWith('openai/')) return 'ChatGPT Image'
+  if (model.startsWith('google/')) return 'Nano Banana'
+  return model.slice(model.indexOf('/') + 1)
+}
+
+// Image proposée par le moteur choisi.
 export interface AiProposal {
   versionId: number | null
   imageUrl: string | null
@@ -244,7 +251,8 @@ export interface AiApi {
   setKey(key: string | null): Promise<void>
   saveSettings(settings: Partial<AiSettings>): Promise<void>
   listModels(): Promise<{ id: string; name: string }[]>
-  edit(renderId: number, prompt: string, referenceImageIds: number[], marks?: AiMark[]): Promise<AiProposal[]>
+  // `model` : un des moteurs des Réglages (sinon le moteur par défaut).
+  edit(renderId: number, prompt: string, referenceImageIds: number[], marks?: AiMark[], model?: string): Promise<AiProposal[]>
   cancel(): Promise<void>
   keep(versionId: number): Promise<void>
   history(renderId: number): Promise<AiVersion[]>
